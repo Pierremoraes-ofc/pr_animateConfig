@@ -57,6 +57,25 @@ local function normalizeEntry(id, payload, existing)
         if prop then props[#props + 1] = prop end
     end
 
+    local sequence
+    if payload.sequence ~= nil then
+        local reason
+        sequence, reason = AnimateSequenceSchema.normalize(payload.sequence)
+        if not sequence then return nil, reason end
+    end
+
+    local scene
+    if type(payload.scene) == "table" then
+        local data = payload.scene
+        local hour = numberOr(data.hour)
+        scene = {
+            backdrop = data.backdrop == true,
+            preset = type(data.preset) == "string" and #data.preset <= 16 and data.preset or nil,
+            color = type(data.color) == "string" and data.color:match("^#%x%x%x%x%x%x$") or nil,
+            hour = hour and hour == hour and math.floor(math.max(0, math.min(23, hour))) or nil,
+            weather = type(data.weather) == "string" and data.weather:match("^%u+$") and #data.weather <= 24 and data.weather or nil,
+        }
+    end
     local now = os.date("!%Y-%m-%dT%H:%M:%SZ")
     local label = payload.label
     if type(label) ~= "string" or #label > 400 or not utf8.len(label) or label == "" then label = nil end
@@ -73,6 +92,8 @@ local function normalizeEntry(id, payload, existing)
             playbackRate = numberOr(animation.playbackRate, 1.0),
         },
         props = props,
+        sequence = sequence,
+        scene = scene,
         createdAt = existing and existing.createdAt or now,
         updatedAt = now,
     }
@@ -176,6 +197,17 @@ RegisterNetEvent("pr_animateConfig:server:saveConfig", function(requestId, paylo
     result.id = id
     result.created = not existed
     result.bytes = bytes
+    result.entry = entry
+    if payload.exportFormat == "lua" or payload.exportFormat == "lua_function" then
+        local asFunction = payload.exportFormat == "lua_function"
+        local filename = "export_" .. id .. (asFunction and "_function.lua" or ".lua")
+        local ok, written = pcall(function()
+            local content = AnimateConfigToLua(entry, asFunction)
+            return SaveResourceFile(RESOURCE_NAME, filename, content, -1)
+        end)
+        if ok and (written == true or written == 1) then result.luaFile = filename
+        else result.luaError = true end
+    end
     TriggerClientEvent("pr_animateConfig:client:saveConfigResult", src, requestId, result)
     TriggerClientEvent("pr_animateConfig:client:setCatalog", -1, catalog.animations)
 end)

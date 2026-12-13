@@ -7,7 +7,7 @@ Config.VersionCheck = true
 Config.Debug = true
 Config.DebugMaxEntries = 10
 Config.Command = "animconfig"
-Config.CloseKey = 177 -- Backspace
+Config.CloseKey = 194 -- Backspace
 Config.MaxEditorProps = 8
 
 Config.Camera = {

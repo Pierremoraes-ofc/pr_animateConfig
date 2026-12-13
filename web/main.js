@@ -1,4 +1,5 @@
-import { formatExport } from "./formats.js";
+import { formatExport, forScully } from "./formats.js";
+import { createSequenceEditor, setIcon } from "./sequence.js";
 
 const resourceName = typeof GetParentResourceName === "function"
     ? GetParentResourceName()
@@ -28,6 +29,13 @@ let exportRevision = 0;
 let viewGeneration = 0;
 let animationBusy = false;
 let testActive = false;
+let sequencePlaying = false;
+let sequencePaused = false;
+let sequenceResuming = false;
+let sequenceStartAt = 0;
+let queuedFrame;
+let seekingFrame = false;
+let clipPreviewActive = false;
 let pickerActive = false;
 let draftEdited = false;
 let draftTimer;
@@ -42,6 +50,144 @@ const actionButton = (action) => document.querySelector("[data-action='" + actio
 let playbackRate = 1;
 const playbackInput = document.getElementById("playbackRate");
 const playbackButtons = document.querySelectorAll("[data-playback-rate]");
+let transformContext;
+let trackFxPreviewKey;
+let inspectorTab;
+const toolTabs = document.querySelectorAll("[data-tool-tab]");
+const editorTabs = document.querySelectorAll("[data-editor-tab]");
+
+function showEditorTab(tab) {
+    for (const button of editorTabs) {
+        const active = button.dataset.editorTab === tab;
+        button.setAttribute("aria-pressed", String(active));
+        field(button.dataset.editorTab + "Pane").hidden = !active;
+    }
+    field("sequenceInspector").classList.toggle("off-tab", tab !== inspectorTab);
+}
+
+function selectTool(tab) {
+    for (const button of toolTabs) {
+        const active = button.dataset.toolTab === tab;
+        button.setAttribute("aria-pressed", String(active));
+        field(button.dataset.toolTab + "Tool").hidden = !active;
+    }
+    refreshTrackFxPreview();
+}
+
+for (const button of toolTabs) button.onclick = () => selectTool(button.dataset.toolTab);
+
+function trackTransformPayload({ track, target }) {
+    return { ...track, targetModel: target?.model,
+        targetEditorId: target && sequenceEditor.previewBindings()[target.id] };
+}
+
+function refreshTrackFxPreview() {
+    const track = transformContext?.track;
+    const ready = track?.kind === "fx" && track.asset && track.effect && track.anchor !== "none" &&
+        (track.anchor !== "prop" || track.target) && sequenceEditor.hasTrack(track) &&
+        !field("propPanel").hidden && !field("transformTool").hidden &&
+        !app.classList.contains("is-hidden") && !animationBusy && !sequencePlaying && !testActive && !currentGizmoActive;
+    const payload = ready ? trackTransformPayload(transformContext) : {};
+    const key = ready ? JSON.stringify(payload) : undefined;
+    if (key === trackFxPreviewKey) return;
+    trackFxPreviewKey = key;
+    if (ready) feedback("", false, "propFeedback");
+    post("trackFxPreview", payload);
+}
+
+function openPropTransforms() {
+    transformContext = undefined;
+    post("clearSequencePose");
+    field("boneTools").hidden = false;
+    field("propRotationTools").hidden = false;
+    actionButton("captureGizmo").hidden = false;
+    field("transformTitle").textContent = "Osso e posição do prop";
+    setupPropFields(editorProps.find(item => item.id === selectedId) || currentDefaultProp);
+    updatePropControls();
+    selectTool("transform");
+    showPropPanel(true);
+}
+
+function openTrackTransforms(track, target, changed) {
+    transformContext = { track, target, changed };
+    field("boneTools").hidden = track.kind === "fx" && track.anchor !== "ped";
+    field("propRotationTools").hidden = track.kind !== "prop";
+    actionButton("captureGizmo").hidden = true;
+    field("transformTitle").textContent = track.label;
+    const model = field("propModel").value;
+    setupPropFields(track);
+    setValue("propModel", model);
+    updatePropControls();
+    selectTool("transform");
+    showPropPanel(true);
+}
+
+function showPropPanel(open) {
+    field("propPanel").hidden = !open;
+    field("togglePropPanel").setAttribute("aria-expanded", String(open));
+    refreshTrackFxPreview();
+}
+
+for (const button of editorTabs) button.onclick = () => {
+    const tab = button.dataset.editorTab;
+    showEditorTab(tab);
+    if (tab === "actions") sequenceEditor.openActions();
+};
+field("togglePropPanel").onclick = () => showPropPanel(field("propPanel").hidden);
+field("openPropFromActions").onclick = openPropTransforms;
+field("closePropPanel").onclick = () => showPropPanel(false);
+const sequenceEditor = createSequenceEditor({
+    changed() {
+        queueDraft();
+        updateExportControls();
+        setAnimationBusy(animationBusy);
+    },
+    animation: readAnimationPayload,
+    getDuration: animation => post("sequenceClipDuration", animation),
+    seekClip(clip, seconds, time, sequence, scrub) {
+        if ((animationBusy && !seekingFrame) || (sequencePlaying && (!sequencePaused || !scrub)) ||
+            sequenceResuming || testActive || currentGizmoActive) return;
+        queuedFrame = { ...clip, seconds, time, sequence, playbackRate: clip?.rate, scrub };
+        void seekSequenceFrames();
+    },
+    seek: phase => seekTimeline(phase, true),
+    selectedProp: () => sequenceProp(editorProps.find(item => item.id === selectedId)),
+    props: () => editorProps.map(sequenceProp),
+    inspect(kind) {
+        inspectorTab = { fx: "particles", prop: "props", clip: "animation" }[kind] || "actions";
+        showEditorTab(inspectorTab);
+    },
+    openProp() {
+        showEditorTab("props");
+        openPropTransforms();
+    },
+    transform: openTrackTransforms,
+    preview: playSequence,
+    notify: editorNotify,
+});
+
+async function seekSequenceFrames() {
+    if (seekingFrame) return;
+    seekingFrame = true;
+    const generation = viewGeneration;
+    setAnimationBusy(true);
+    await finishSeek();
+    while (queuedFrame && generation === viewGeneration) {
+        const frame = queuedFrame;
+        queuedFrame = undefined;
+        const result = await post("sequenceSeekClip", frame);
+        if (generation !== viewGeneration) break;
+        if (result?.leftPaused) {
+            sequencePlaying = sequencePaused = sequenceResuming = false;
+            sequenceEditor.showStatus("Roteiro pausado no quadro selecionado.");
+        }
+        if (!result?.ok) sequenceEditor.showStatus(operationError(result?.error), true);
+        else if (frame.scrub || sequenceStartAt > 0) sequenceStartAt = frame.time;
+    }
+    seekingFrame = false;
+    if (generation === viewGeneration) setAnimationBusy(false);
+    else if (queuedFrame) void seekSequenceFrames();
+}
 
 async function post(action, payload = {}) {
     try {
@@ -60,6 +206,16 @@ async function post(action, payload = {}) {
 
 function text(key, fallback = key) {
     return currentTranslations[key] || fallback;
+}
+
+function operationError(error) {
+    if (typeof error !== "string" || !error) return text("editorError");
+    const messages = {
+        invalid_animation: "Informe o dicionário e o nome do clipe antes de salvar.",
+        invalid_id: "Informe um ID válido para salvar.",
+        save_failed: "Não foi possível gravar a animação no catálogo.",
+    };
+    return text(error, messages[error] || (/\s/.test(error) ? error : text("editorError")));
 }
 
 function numberValue(value, fallback) {
@@ -90,6 +246,7 @@ function renderTimeline(phase, duration, forceSlider = false) {
     const normalized = Math.max(0, Math.min(1, Number(phase) || 0));
     timelinePhase = normalized;
     currentTimelineDuration = Math.max(0, Number(duration) || 0);
+    sequenceEditor.updateClock(normalized, currentTimelineDuration);
     const canSeek = currentTimelineDuration > 0 && !animationBusy;
     for (const id of ["animationTimeline", "previousFrame", "nextFrame"]) field(id).disabled = !canSeek;
 
@@ -143,6 +300,12 @@ function translate(translations) {
     document.querySelectorAll("[data-i18n-title]").forEach((element) => {
         const key = element.dataset.i18nTitle;
         element.title = text(key, key);
+    });
+
+    document.querySelectorAll("[data-symbol]").forEach(element => {
+        const label = element.dataset.i18n ? text(element.dataset.i18n, element.dataset.i18n)
+            : element.dataset.symbolLabel ||= element.textContent.trim();
+        setIcon(element, element.dataset.symbol, label);
     });
 
     document.querySelectorAll("[data-icon='close']").forEach((element) => {
@@ -218,6 +381,7 @@ function setupAnimationPreset(animations) {
         if (idInput && !idInput.value.trim()) {
             idInput.value = normalizeAnimationId(animation.labelId || animation.name || "animation");
         }
+        sequenceEditor.addCurrentClip();
         addDebugLog(`nui:animationPreset ${animation.labelId || animation.name || select.value}`);
     };
 }
@@ -338,8 +502,14 @@ function updatePropControls() {
     field("togglePropVisibility").textContent = text(prop?.visible === false ? "showProp" : "hideProp");
     actionButton("spawnProp").disabled = editorProps.length >= maxProps || currentGizmoActive;
     actionButton("deleteProp").disabled = !prop || currentGizmoActive;
-    actionButton("toggleGizmo").disabled = !prop?.visible || currentGizmoActive;
+    actionButton("toggleGizmo").disabled = (!transformContext && !prop?.visible) || currentGizmoActive || animationBusy || sequencePlaying || testActive;
     actionButton("captureGizmo").disabled = !prop?.visible || currentGizmoActive;
+}
+
+function sequenceProp(prop) {
+    if (!prop) return undefined;
+    const { id, model, boneId, rotationOrder, offset, rotation } = prop;
+    return { editorId: id, model, boneId, rotationOrder, offset: { ...offset }, rotation: { ...rotation } };
 }
 
 function receiveProps(payload) {
@@ -350,18 +520,18 @@ function receiveProps(payload) {
         (item, index) => item.id ? (index + 1) + ". " + item.model + (item.visible ? "" : " · " + text("hiddenProp")) : item.model,
         (item) => String(item.id ?? ""));
     setValue("attachedProp", selectedId);
-    setupPropFields(current || currentDefaultProp);
+    if (!transformContext) setupPropFields(current || currentDefaultProp);
     setValue("propPreset", "custom");
     updatePropControls();
     renderBoneMarkers(lastMarkers);
 }
 
-function addDebugLog(message) {
+function addDebugLog(message, level = "info") {
     const log = document.getElementById("debugLog");
     if (!log) return;
 
     const line = document.createElement("div");
-    line.className = "debug-line info";
+    line.className = "debug-line " + (["error", "warn"].includes(level) ? level : "info");
     line.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
     log.appendChild(line);
     log.scrollTop = log.scrollHeight;
@@ -393,6 +563,16 @@ function showApp(payload) {
     timelineDragging = false;
     timelinePaused = false;
     timelineClip = undefined;
+    sequencePlaying = sequencePaused = sequenceResuming = clipPreviewActive = false;
+    sequenceStartAt = 0;
+    queuedFrame = undefined;
+    transformContext = undefined;
+    selectTool("transform");
+    showEditorTab("animation");
+    showPropPanel(false);
+    sequenceEditor.hide();
+    sequenceEditor.restore(undefined);
+    updateExportControls();
     currentGizmoActive = false;
     for (const id of ["animationId", "animationLabel", "output", "boneSearch"]) setValue(id, "");
     setValue("boneRegion", "body");
@@ -425,9 +605,13 @@ function hideApp() {
     seekRevision++;
     exportRevision++;
     viewGeneration++;
+    queuedFrame = undefined;
+    sequenceStartAt = 0;
     pendingTransforms.clear();
+    sequenceEditor.hide();
     setPickerUi(false);
     app.classList.add("is-hidden");
+    trackFxPreviewKey = undefined;
 }
 
 function normalizeAnimationId(value) {
@@ -477,9 +661,18 @@ function feedback(message, error = false, id = "editorFeedback") {
     output.classList.toggle("is-error", error);
 }
 
+function editorNotify(message, failed = false) {
+    void post("editorOperationNotify", { message, failed });
+}
+
+function exportFeedback(message, failed = false, sendNotify = true) {
+    feedback(message, failed, "exportFeedback");
+    if (sendNotify) editorNotify(message, failed);
+}
+
 function report(result, output) {
     if (result?.ok) return true;
-    if (result?.error !== "cancelled") feedback(text(result?.error, text("editorError")), true, output);
+    if (result?.error !== "cancelled") feedback(operationError(result?.error), true, output);
     return false;
 }
 
@@ -509,6 +702,7 @@ function snapshot() {
         label: field("animationLabel").value.trim(),
         animation,
         props: editorProps.map(({ id, ...prop }) => prop),
+        sequence: sequenceEditor.read(),
         selectedIndex: editorProps.findIndex(({ id }) => id === selectedId) + 1,
         phase: sameClip ? timelinePhase : 0,
         paused: sameClip && (timelinePaused || timelinePhase > 0),
@@ -569,6 +763,7 @@ function renderHistory() {
 
 async function restoreDraft(draft) {
     if (!draft || animationBusy) return;
+    sequenceStartAt = 0;
     const generation = viewGeneration;
     setAnimationBusy(true);
     await finishSeek();
@@ -592,55 +787,77 @@ async function restoreDraft(draft) {
     setValue("blendOut", animation.blendOut ?? -8);
     setValue("duration", animation.duration ?? -1);
     setPlaybackRate(animation.playbackRate);
+    if (transformContext) openPropTransforms();
+    sequenceEditor.restore(draft.sequence);
+    updateExportControls();
+    if (!draft.sequence) await sequenceEditor.addCurrentClip();
+    if (generation !== viewGeneration) return;
     writeScene(scene);
     setValue("output", "");
     if (result.playbackError) report({ error: result.playbackError });
     rememberDraft();
 }
 
-async function generateConfig() {
+function portableConfig(draft) {
+    const { id, label, animation, sequence, scene } = draft;
+    const props = draft.props.map(({ visible, ...prop }) => prop);
+    if (sequence?.clips) sequence.clips.sort((a, b) => a.at - b.at);
+    return { id, label, animation, props, sequence, scene };
+}
+
+async function generateConfig(quiet = false) {
     const revision = ++exportRevision;
     await Promise.all(pendingTransforms.values());
     if (revision !== exportRevision) return "";
     const draft = snapshot();
     const format = field("exportFormat").value;
-    const selectedOnly = field("exportScope").value === "selected";
-    const selected = editorProps.filter((prop) => !selectedOnly || prop.id === selectedId);
-    const props = selected.map(({ id, visible, ...prop }) => prop);
+    const selectedOnly = !field("exportScope").disabled && field("exportScope").value === "selected";
+    const props = draft.props.filter((_, index) => !selectedOnly || index + 1 === draft.selectedIndex);
     setValue("output", "");
     feedback("", false, "exportFeedback");
-    if (!props.length && (selectedOnly || format === "values" || format === "native")) {
-        feedback(text("noProp"), true, "exportFeedback");
-        return "";
-    }
 
-    const anim = draft.animation;
-    if (format === "scully" && (!draft.id || !anim.dict || !anim.anim)) {
-        feedback(text("scullyRequired"), true, "exportFeedback");
-        return "";
-    }
-
-    let rotations = [];
-    if (format === "scully" && props.length) {
-        const result = await post("scullyRotations", { ids: selected.map((prop) => prop.id) });
-        if (revision !== exportRevision || !report(result, "exportFeedback")) return "";
-        rotations = result.rotations;
-    }
-
-    const output = formatExport(format, draft, props, rotations);
-    setValue("output", output);
-    if (format === "scully") {
-        const file = text(props.length ? "scullyPropFile" : "scullyGeneralFile");
+    let output, message = "Código gerado com sucesso.";
+    if (format === "json" || format === "lua" || format === "lua_function") {
+        const config = portableConfig(draft);
+        if (format === "json") output = JSON.stringify(config, null, 4);
+        else {
+            const result = await post("formatLua", format === "lua_function" ? { entry: config, asFunction: true } : config);
+            if (revision !== exportRevision) return "";
+            if (!result?.ok) { exportFeedback(operationError(result?.error), true); return ""; }
+            output = result.output;
+        }
+        message = format === "lua_function" ? "Função Lua gerada com sucesso."
+            : "Código " + format.toUpperCase() + " gerado com sucesso.";
+    } else if (format === "scully") {
+        const converted = forScully(draft, props);
+        if (converted.error) { exportFeedback(converted.error, true); return ""; }
+        const anim = converted.animation;
+        if (!draft.id || !anim.dict || !anim.anim) { exportFeedback(text("scullyRequired"), true); return ""; }
+        let rotations = [];
+        if (converted.props.length) {
+            const result = await post("scullyRotations", { props: converted.props });
+            if (revision !== exportRevision) return "";
+            if (!result?.ok) { exportFeedback(operationError(result?.error), true); return ""; }
+            rotations = result.rotations;
+        }
+        output = formatExport(format, { ...draft, animation: anim }, converted.props, rotations);
+        const file = text(converted.props.length ? "scullyPropFile" : "scullyGeneralFile");
         const approximated = ![0, 1, 50, 51].includes(anim.flag) || anim.playbackRate !== 1;
-        feedback(file + (approximated ? " " + text("scullyMapping") : ""), false, "exportFeedback");
+        message = "Código convertido para o Scully Emote Menu. " + file
+            + (approximated ? " " + text("scullyMapping") : "");
+    } else {
+        if (!props.length) { exportFeedback(text("noProp"), true); return ""; }
+        output = formatExport(format, draft, props);
     }
+    setValue("output", output);
+    exportFeedback(message, false, !quiet);
     addHistory(draft);
     return output;
 }
 
 async function copyGeneratedConfig() {
-    const output = document.getElementById("output");
-    const value = await generateConfig();
+    const output = field("output");
+    const value = await generateConfig(true);
     let copied = false;
 
     if (!output || !value) {
@@ -658,7 +875,7 @@ async function copyGeneratedConfig() {
 
     if (!copied) {
         try {
-            output.focus();
+            output.focus({ preventScroll: true });
             output.select();
             output.setSelectionRange(0, value.length);
             copied = document.execCommand("copy") === true;
@@ -670,12 +887,23 @@ async function copyGeneratedConfig() {
     window.getSelection?.().removeAllRanges?.();
     if (copied) {
         const help = field("exportFeedback").textContent;
-        feedback((help ? help + " " : "") + text("copySuccess"), false, "exportFeedback");
-    } else feedback(text("copyFailed"), true, "exportFeedback");
+        exportFeedback((help ? help + " " : "") + text("copySuccess"));
+    } else exportFeedback(text("copyFailed"), true);
 }
 
 async function applyPropOffsets(reason) {
-    if (!selectedId || currentGizmoActive) return;
+    if (currentGizmoActive) return;
+    if (transformContext) {
+        const { track, changed } = transformContext;
+        const values = readPropPayload();
+        track.boneId = values.boneId;
+        if (track.kind === "prop") track.rotationOrder = values.rotationOrder;
+        track.offset = values.offset;
+        track.rotation = values.rotation;
+        changed();
+        return;
+    }
+    if (!selectedId) return;
     const id = selectedId;
     const payload = {
         ...readPropPayload(), id,
@@ -698,6 +926,7 @@ async function applyPropOffsets(reason) {
         if (selectedId === id && reason === "rotationOrder") {
             for (const axis of ["x", "y", "z"]) setValue("rot" + axis.toUpperCase(), result.rotation[axis].toFixed(5));
         }
+        sequenceEditor.syncEditorProps();
         feedback("", false, "propFeedback");
         renderBoneMarkers(lastMarkers);
         rememberDraft();
@@ -713,6 +942,8 @@ function setTestMode(active) {
     app.classList.toggle("is-testing", active);
     field("testHint").classList.toggle("is-hidden", !active);
     if (active) setPickerUi(false);
+    updatePropControls();
+    refreshTrackFxPreview();
 }
 
 function setPickerUi(active) {
@@ -777,10 +1008,15 @@ window.addEventListener("message", (event) => {
             hideApp();
         }
     } else if (payload.action === "debugLog") {
-        addDebugLog(payload.message || "");
+        addDebugLog(payload.message || "", payload.level);
+        if (payload.level === "warn" && sequencePlaying) sequenceEditor.showStatus(payload.message, true);
     } else if (payload.action === "animationTimeline" && !app.classList.contains("is-hidden")) {
         timelineClip = { dict: payload.dict, anim: payload.anim };
         timelinePaused = payload.paused === true;
+        if (clipPreviewActive && !payload.playing && !timelinePaused) {
+            clipPreviewActive = false;
+            setAnimationBusy(animationBusy);
+        }
         if (!timelineDragging) renderTimeline(payload.phase, payload.durationSeconds);
     } else if (payload.action === "setGizmoState") {
         currentGizmoActive = payload.active === true;
@@ -788,11 +1024,35 @@ window.addEventListener("message", (event) => {
         updatePropControls();
         if (currentGizmoActive) setPickerUi(false);
     } else if (payload.action === "editorProps") {
+        const previous = new Set(editorProps.map(prop => prop.id));
         receiveProps(payload);
+        if (payload.changed) {
+            for (const prop of editorProps) {
+                if (!previous.has(prop.id)) sequenceEditor.addNewProp(sequenceProp(prop));
+            }
+            sequenceEditor.syncEditorProps();
+        }
         exportRevision++;
         if (payload.changed) rememberDraft();
     } else if (payload.action === "boneMarkers" && (!payload.group || payload.group === field("boneRegion").value)) {
         renderBoneMarkers(Array.isArray(payload.markers) ? payload.markers : []);
+    } else if (payload.action === "particlePreviewError" && transformContext?.track.kind === "fx") {
+        feedback(payload.message, true, "propFeedback");
+    } else if (payload.action === "sequenceStarted" && sequencePlaying) {
+        sequenceEditor.showStatus("Reproduzindo roteiro.");
+    } else if (payload.action === "sequenceResumed" && sequencePlaying) {
+        sequencePaused = sequenceResuming = false;
+        setAnimationBusy(false);
+        sequenceEditor.showStatus("Reproduzindo roteiro.");
+    } else if (payload.action === "sequenceProgress" && sequencePlaying) {
+        sequenceEditor.updateProgress(payload.seconds);
+    } else if (payload.action === "sequenceResult") {
+        sequencePlaying = sequencePaused = sequenceResuming = false;
+        setAnimationBusy(false);
+        const reason = payload.reason;
+        const message = payload.cutTrack ? "Roteiro encerrado no impacto de " + payload.cutTrack + "."
+            : reason === "completed" ? "Roteiro concluído." : reason === "cancelled" ? "Prévia cancelada." : reason;
+        sequenceEditor.showStatus(message, reason !== "completed" && reason !== "cancelled");
     } else if (payload.action === "testMode") {
         setTestMode(payload.active === true);
     } else if (payload.action === "updateOffsets" && payload.id === selectedId) {
@@ -805,10 +1065,15 @@ window.addEventListener("message", (event) => {
     }
 });
 
+app.addEventListener("contextmenu", event => {
+    if (sequencePlaying) event.preventDefault();
+});
+
 actionButton("close").onclick = () => postAndDebug("close");
 document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || currentGizmoActive || testActive || app.classList.contains("is-hidden")) return;
-    if (pickerActive) togglePicker(false);
+    if (sequencePlaying) stopSequence();
+    else if (pickerActive) togglePicker(false);
     else postAndDebug("close");
 });
 
@@ -834,14 +1099,19 @@ function finishSeek() {
 
 function setAnimationBusy(busy) {
     animationBusy = busy;
-    actionButton("playAnimation").disabled = busy;
-    actionButton("pauseAnimation").disabled = busy;
+    actionButton("playAnimation").disabled = busy || sequenceResuming;
+    actionButton("pauseAnimation").disabled = busy || (sequencePlaying ? sequencePaused : sequenceEditor.hasSequence() && !clipPreviewActive);
+    field("previewClip").disabled = busy || sequencePlaying;
     field("testAnimation").disabled = busy;
+    field("sequencePreview").disabled = busy || sequencePlaying;
+    sequenceEditor.setPlaying(sequencePlaying, sequencePaused);
+    updatePropControls();
+    refreshTrackFxPreview();
     renderTimeline(timelinePhase, currentTimelineDuration);
 }
 
-async function playEditor(action) {
-    if (animationBusy) return;
+async function playEditor(action, addToSequence = false) {
+    if (animationBusy || sequencePlaying) return;
     const generation = viewGeneration;
     setAnimationBusy(true);
     feedback("");
@@ -849,31 +1119,112 @@ async function playEditor(action) {
     if (generation !== viewGeneration) return;
     const result = await postAndDebug(action, readAnimationPayload());
     if (generation !== viewGeneration) return;
-    setAnimationBusy(false);
     if (report(result)) {
         timelinePaused = false;
+        clipPreviewActive = action === "playAnimation";
+        if (addToSequence) sequenceEditor.addCurrentClip();
         rememberDraft();
     }
+    setAnimationBusy(false);
 }
+
+async function playSequence(movement = false) {
+    if (animationBusy || testActive || currentGizmoActive) return;
+    if (sequencePlaying) {
+        if (!sequencePaused || sequenceResuming) return;
+        const generation = viewGeneration;
+        sequenceResuming = true;
+        setAnimationBusy(false);
+        sequenceEditor.showStatus("Retomando roteiro…");
+        const result = await post("sequenceTransport", { action: "resume" });
+        if (generation === viewGeneration && sequencePlaying && sequenceResuming && !result?.ok) {
+            sequenceResuming = false;
+            setAnimationBusy(false);
+            sequenceEditor.showStatus("Não foi possível retomar o roteiro.", true);
+        }
+        return;
+    }
+
+    const generation = viewGeneration;
+    setAnimationBusy(true);
+    await Promise.all(pendingTransforms.values());
+    await finishSeek();
+    if (generation !== viewGeneration) return;
+    const draft = snapshot();
+    if (!draft.sequence) {
+        setAnimationBusy(false);
+        return;
+    }
+    sequencePlaying = true;
+    sequencePaused = sequenceResuming = clipPreviewActive = false;
+    sequenceEditor.setPlaying(true);
+    setPickerUi(false);
+    sequenceEditor.showStatus("Carregando o roteiro…");
+    const result = await post("previewSequence", {
+        ...draft, startAt: sequenceStartAt, movement, transportRate: Number(field("sequenceSpeed").value),
+        editorBindings: sequenceEditor.previewBindings(),
+    });
+    if (generation !== viewGeneration) return;
+    if (result?.ok) sequenceStartAt = 0;
+    if (!result?.ok) {
+        sequencePlaying = false;
+        const message = operationError(result?.error);
+        addDebugLog(message, "error");
+        sequenceEditor.showStatus(message, true);
+    }
+    setAnimationBusy(false);
+}
+
+async function stopSequence() {
+    if (!sequencePlaying) return true;
+    const result = await post("sequenceTransport", { action: "stop" });
+    return result?.ok || !sequencePlaying;
+}
+
+field("sequenceSpeed").onchange = async event => {
+    if (!sequencePlaying) return;
+    await post("sequenceTransport", { action: "rate", rate: Number(event.target.value) });
+};
 
 field("previousFrame").onclick = () => seekTimeline(timelinePhase - 0.05 / currentTimelineDuration, true);
 field("nextFrame").onclick = () => seekTimeline(timelinePhase + 0.05 / currentTimelineDuration, true);
 field("testAnimation").onclick = () => playEditor("testAnimation");
-actionButton("playAnimation").onclick = () => playEditor("playAnimation");
+actionButton("playAnimation").onclick = () => sequenceEditor.hasSequence() ? playSequence() : playEditor("playAnimation", true);
 actionButton("pauseAnimation").onclick = async () => {
+    if (sequencePlaying) {
+        if ((await post("sequenceTransport", { action: "pause" }))?.ok && sequencePlaying) {
+            sequencePaused = true;
+            setAnimationBusy(false);
+            sequenceEditor.showStatus("Roteiro pausado.");
+        }
+        return;
+    }
     await finishSeek();
     if (report(await postAndDebug("pauseAnimation"))) rememberDraft();
 };
 actionButton("stopAnimation").onclick = async () => {
+    if (sequencePlaying) return stopSequence();
     await finishSeek();
     if (report(await postAndDebug("stopAnimation"))) rememberDraft();
 };
 actionButton("clearAll").onclick = async () => {
+    if (animationBusy) return;
+    if (sequenceEditor.hasSequence()) {
+        if (!(await stopSequence())) return;
+        if (clipPreviewActive && !report(await postAndDebug("stopAnimation"))) return;
+        if (transformContext) openPropTransforms();
+        sequenceEditor.clear();
+        sequenceStartAt = 0;
+        await post("clearSequencePose");
+        rememberDraft();
+        return;
+    }
     await finishSeek();
     if (!report(await postAndDebug("stopAnimation"))) return;
     setupAnimationFields({});
     rememberDraft();
 };
+field("previewClip").onclick = () => playEditor("playAnimation");
 
 async function propAction(action, payload) {
     await Promise.all(pendingTransforms.values());
@@ -886,29 +1237,61 @@ actionButton("spawnProp").onclick = () => propAction("spawnProp", readPropPayloa
 field("replaceProp").onclick = () => propAction("spawnProp", { ...readPropPayload(), id: selectedId, replace: true });
 field("togglePropVisibility").onclick = () => propAction("togglePropVisibility", { id: selectedId });
 actionButton("deleteProp").onclick = () => propAction("deleteProp", { id: selectedId });
-field("attachedProp").onchange = (event) => propAction("selectProp", { id: Number(event.target.value) });
+field("attachedProp").onchange = (event) => {
+    const id = Number(event.target.value);
+    openPropTransforms();
+    return propAction("selectProp", { id });
+};
 actionButton("captureGizmo").onclick = () => propAction("captureGizmo");
-actionButton("toggleGizmo").onclick = () => propAction("toggleGizmo");
+actionButton("toggleGizmo").onclick = async () => {
+    const context = transformContext;
+    if (!context) return propAction("toggleGizmo");
+    const { track, changed } = context;
+    if (track.kind === "fx") trackFxPreviewKey = undefined;
+    const result = await post("trackGizmo", trackTransformPayload(context));
+    if (transformContext !== context) return;
+    if (!report(result, "propFeedback") || !result.confirmed) {
+        refreshTrackFxPreview();
+        return;
+    }
+    Object.assign(track, { offset: result.offset, rotation: result.rotation });
+    const model = field("propModel").value;
+    setupPropFields(track);
+    setValue("propModel", model);
+    changed();
+};
 actionButton("resetTransform").onclick = () => {
     setupPropFields({ ...readPropPayload(), offset: currentDefaultProp.offset, rotation: currentDefaultProp.rotation });
     applyPropOffsets("resetTransform");
 };
 
-actionButton("generate").onclick = generateConfig;
+actionButton("generate").onclick = () => generateConfig();
 actionButton("copyLua").onclick = copyGeneratedConfig;
-actionButton("saveConfig").onclick = async () => {
-    await Promise.all(pendingTransforms.values());
-    const draft = snapshot();
-    if (!draft.id) {
-        field("animationId").focus();
-        return feedback(text("animationIdRequired"), true, "exportFeedback");
-    }
-    const { id, label, animation, props } = draft;
-    const result = await postAndDebug("saveConfig", { id, label, animation, props });
-    if (report(result, "exportFeedback")) {
-        catalog[id] = { id, label, animation, props };
-        feedback(text("saveSuccess"), false, "exportFeedback");
-        addHistory(draft);
+actionButton("saveConfig").onclick = async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+        await Promise.all(pendingTransforms.values());
+        const draft = snapshot();
+        if (!draft.id) {
+            field("animationId").focus({ preventScroll: true });
+            return exportFeedback(text("animationIdRequired"), true);
+        }
+        const config = portableConfig(draft);
+        const exportFormat = field("exportFormat").value;
+        const result = await postAndDebug("saveConfig", { ...config, exportFormat });
+        if (!result?.ok) return exportFeedback(operationError(result?.error), true);
+        const saved = result.entry || config;
+        catalog[saved.id] = saved;
+        if (result.luaError) exportFeedback("ID " + saved.id + " salvo no catálogo. Falha ao gravar o arquivo Lua.", true);
+        else {
+            const message = "ID " + saved.id + " salvo no catálogo."
+                + (result.luaFile ? " Arquivo Lua salvo em " + result.luaFile + "." : "");
+            exportFeedback(message);
+        }
+        addHistory({ ...draft, ...saved });
+    } finally {
+        button.disabled = false;
     }
 };
 
@@ -949,16 +1332,25 @@ for (const id of ["sceneBackdrop", "sceneColor", "sceneHour", "sceneWeather"]) {
     });
 }
 
+function updateExportControls() {
+    const format = field("exportFormat").value;
+    const lua = format === "lua" || format === "lua_function";
+    const whole = lua || format === "json" || (format === "scully" && sequenceEditor.hasSequence());
+    field("exportScope").disabled = whole;
+    actionButton("saveConfig").textContent = lua ? "Salvar ID e arquivo Lua" : "Salvar ID no catálogo";
+}
+
 for (const id of ["exportFormat", "exportScope"]) {
     field(id).onchange = () => {
         exportRevision++;
+        updateExportControls();
         setValue("output", "");
         feedback("", false, "exportFeedback");
     };
 }
 
 app.addEventListener("input", (event) => {
-    if (["output", "animationTimeline", "boneSearch", "boneRegion", "savedAnimation", "exportFormat", "exportScope"].includes(event.target.id)) return;
+    if (["timelineZoom", "output", "animationTimeline", "boneSearch", "boneRegion", "savedAnimation", "exportFormat", "exportScope", "sequenceSpeed"].includes(event.target.id)) return;
     exportRevision++;
     queueDraft();
 });

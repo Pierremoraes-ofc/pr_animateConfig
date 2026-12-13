@@ -1,98 +1,254 @@
 {
-    "version": 2,
     "animations": {
-        "cafe_copodepapel": {
-            "id": "cafe_copodepapel",
-            "animation": {
-                "duration": -1,
-                "anim": "loop_bottle",
-                "playbackRate": 1,
-                "dict": "mp_player_intdrink",
-                "flag": 49,
-                "blendOut": -8,
-                "blendIn": 8
-            },
-            "createdAt": "2026-11-16T00:26:11Z",
-            "updatedAt": "2026-11-16T00:26:11Z",
-            "props": [
-                {
-                    "rotation": {
-                        "y": 17.68782806396484,
-                        "z": 10.00016689300537,
-                        "x": 32.03341293334961
-                    },
-                    "offset": {
-                        "y": -0.04813813790678,
-                        "z": -0.01481715869158,
-                        "x": 0.03358273208141
-                    },
-                    "boneId": 26612,
-                    "rotationOrder": 2,
-                    "model": "p_amb_coffeecup_01"
-                }
-            ]
-        },
-        "garrafa_daguar": {
-            "id": "garrafa_daguar",
-            "props": [
-                {
-                    "rotation": {
-                        "y": 0,
-                        "z": 10,
-                        "x": -80
-                    },
-                    "offset": {
-                        "y": 0.02,
-                        "z": -0.02,
-                        "x": 0.12
-                    },
-                    "boneId": 18905,
-                    "rotationOrder": 2,
-                    "model": "prop_ld_flow_bottle"
-                }
-            ],
-            "createdAt": "2026-08-29T16:24:09Z",
-            "updatedAt": "2026-08-29T16:24:09Z",
-            "animation": {
-                "duration": -1,
-                "blendOut": -8,
-                "blendIn": 8,
-                "dict": "mp_player_intdrink",
-                "playbackRate": 1,
-                "anim": "loop_bottle",
-                "flag": 49
-            }
-        },
         "beer2": {
-            "id": "beer2",
-            "props": [
-                {
-                    "rotation": {
-                        "y": -0.00004670841735,
-                        "z": 9.99995517730712,
-                        "x": -80.00004577636719
-                    },
-                    "offset": {
-                        "y": 0.02000315487384,
-                        "z": -0.0199997536838,
-                        "x": 0.11999756842851
-                    },
-                    "boneId": 57005,
-                    "rotationOrder": 2,
-                    "model": "prop_amb_beer_bottle"
-                }
-            ],
             "createdAt": "2026-11-15T20:58:45Z",
             "updatedAt": "2026-11-15T20:58:45Z",
             "animation": {
-                "duration": -1,
-                "blendOut": -8,
-                "blendIn": 8,
                 "dict": "amb@world_human_drinking@beer@male@idle_a",
+                "blendIn": 8,
                 "playbackRate": 1,
                 "anim": "idle_c",
-                "flag": 49
-            }
+                "blendOut": -8,
+                "flag": 49,
+                "duration": -1
+            },
+            "props": [
+                {
+                    "model": "prop_amb_beer_bottle",
+                    "offset": {
+                        "z": -0.0199997536838,
+                        "x": 0.11999756842851,
+                        "y": 0.02000315487384
+                    },
+                    "rotation": {
+                        "z": 9.99995517730712,
+                        "x": -80.00004577636719,
+                        "y": -0.00004670841735
+                    },
+                    "rotationOrder": 2,
+                    "boneId": 57005
+                }
+            ],
+            "id": "beer2"
+        },
+        "garrafa_daguar": {
+            "createdAt": "2026-08-29T16:24:09Z",
+            "updatedAt": "2026-08-29T16:24:09Z",
+            "animation": {
+                "dict": "mp_player_intdrink",
+                "blendIn": 8,
+                "playbackRate": 1,
+                "anim": "loop_bottle",
+                "blendOut": -8,
+                "flag": 49,
+                "duration": -1
+            },
+            "props": [
+                {
+                    "model": "prop_ld_flow_bottle",
+                    "offset": {
+                        "z": -0.02,
+                        "x": 0.12,
+                        "y": 0.02
+                    },
+                    "rotation": {
+                        "z": 10,
+                        "x": -80,
+                        "y": 0
+                    },
+                    "rotationOrder": 2,
+                    "boneId": 18905
+                }
+            ],
+            "id": "garrafa_daguar"
+        },
+        "energetico": {
+            "createdAt": "2026-12-01T03:30:08Z",
+            "props": [
+                {
+                    "model": "prop_ld_flow_bottle",
+                    "offset": {
+                        "z": -0.01998180709779,
+                        "x": 0.11999034136533,
+                        "y": 0.01995199546217
+                    },
+                    "rotation": {
+                        "z": 10.00009441375732,
+                        "x": -80.00003051757813,
+                        "y": 0.00009956288704
+                    },
+                    "boneId": 57005,
+                    "rotationOrder": 2
+                }
+            ],
+            "animation": {
+                "dict": "amb@world_human_drinking@beer@male@idle_a",
+                "blendIn": 8,
+                "playbackRate": 1,
+                "blendOut": -8,
+                "anim": "idle_c",
+                "flag": 49,
+                "duration": -1
+            },
+            "updatedAt": "2026-12-01T03:30:08Z",
+            "sequence": {
+                "eventLanes": [
+                    {
+                        "label": "Eventos 1",
+                        "id": "eventos_1"
+                    },
+                    {
+                        "label": "Eventos 2",
+                        "id": "eventos_2"
+                    }
+                ],
+                "rate": 1,
+                "version": 2,
+                "finish": 10.566,
+                "tracks": [
+                    {
+                        "offset": {
+                            "z": -0.01998180709779,
+                            "x": 0.11999034136533,
+                            "y": 0.01995199546217
+                        },
+                        "events": [
+                            {
+                                "trigger": "time",
+                                "lane": "eventos_1",
+                                "time": 2.941,
+                                "action": "detach",
+                                "finish": 3.691
+                            },
+                            {
+                                "cut": false,
+                                "lift": 10,
+                                "time": 4.822,
+                                "endSceneOnImpact": false,
+                                "timeout": 5,
+                                "trigger": "time",
+                                "lane": "eventos_1",
+                                "action": "throw",
+                                "finish": 8.507,
+                                "surface": "any",
+                                "speed": 3
+                            },
+                            {
+                                "cut": false,
+                                "lift": 5,
+                                "time": 6.86,
+                                "endSceneOnImpact": false,
+                                "surface": "any",
+                                "trigger": "time",
+                                "lane": "eventos_2",
+                                "action": "throw",
+                                "timeout": 5,
+                                "speed": 2
+                            }
+                        ],
+                        "rotationOrder": 2,
+                        "id": "prop_3",
+                        "kind": "prop",
+                        "label": "prop_ld_flow_bottle",
+                        "rotation": {
+                            "z": 10.00009441375732,
+                            "x": -80.00003051757813,
+                            "y": 0.00009956288704
+                        },
+                        "blocks": [
+                            {
+                                "finish": 10.566,
+                                "followEnd": true,
+                                "ending": "detach",
+                                "start": 0
+                            }
+                        ],
+                        "boneId": 57005,
+                        "model": "prop_ld_flow_bottle"
+                    },
+                    {
+                        "impactWaitMs": 5000,
+                        "offset": {
+                            "z": 0.154415294528,
+                            "x": 0.03306655958294,
+                            "y": -0.00665998132899
+                        },
+                        "id": "fx_4",
+                        "kind": "fx",
+                        "blocks": [
+                            {
+                                "finish": 10.566,
+                                "followEnd": false,
+                                "start": 3.411
+                            }
+                        ],
+                        "target": "prop_3",
+                        "rotation": {
+                            "z": -0.04164637997746,
+                            "x": 0.00172052346169,
+                            "y": -0.00031970848795
+                        },
+                        "anchor": "prop",
+                        "boneId": 57005,
+                        "scale": 3,
+                        "asset": "core",
+                        "events": [],
+                        "seconds": 2,
+                        "label": "Faíscas",
+                        "loop": false,
+                        "effect": "ent_sht_electrical_box",
+                        "impactDelayMs": 0,
+                        "propTrigger": "any"
+                    }
+                ],
+                "clips": [
+                    {
+                        "blendIn": 8,
+                        "rate": 1,
+                        "anim": "idle_c",
+                        "dict": "amb@world_human_drinking@beer@male@idle_a",
+                        "at": 0,
+                        "blendOut": -8,
+                        "trim": 0,
+                        "flag": 49,
+                        "length": 10.566
+                    }
+                ],
+                "start": 0
+            },
+            "id": "energetico"
+        },
+        "cafe_copodepapel": {
+            "createdAt": "2026-11-16T00:26:11Z",
+            "updatedAt": "2026-11-16T00:26:11Z",
+            "animation": {
+                "playbackRate": 1,
+                "blendIn": 8,
+                "blendOut": -8,
+                "dict": "mp_player_intdrink",
+                "anim": "loop_bottle",
+                "flag": 49,
+                "duration": -1
+            },
+            "props": [
+                {
+                    "model": "p_amb_coffeecup_01",
+                    "offset": {
+                        "z": -0.01481715869158,
+                        "x": 0.03358273208141,
+                        "y": -0.04813813790678
+                    },
+                    "rotation": {
+                        "z": 10.00016689300537,
+                        "x": 32.03341293334961,
+                        "y": 17.68782806396484
+                    },
+                    "rotationOrder": 2,
+                    "boneId": 26612
+                }
+            ],
+            "id": "cafe_copodepapel"
         }
-    }
+    },
+    "version": 2
 }

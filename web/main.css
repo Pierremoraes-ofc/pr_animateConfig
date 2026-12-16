@@ -45,6 +45,7 @@ textarea {
 }
 
 .app {
+    --panel-surface: rgba(71, 71, 71, 0.75);
     position: fixed;
     inset: 0;
     pointer-events: none;
@@ -59,14 +60,18 @@ textarea {
 .panel {
     position: absolute;
     top: 3.2vh;
-    bottom: 3.2vh;
+    bottom: calc(var(--dock-used, 30vh) + 12px);
     width: min(370px, 28vw);
-    min-width: 330px;
+    min-width: min(270px, 43vw);
+    max-width: 43vw;
+    resize: horizontal;
     padding: 18px;
     overflow-y: auto;
+    overflow-anchor: none;
     pointer-events: auto;
     -webkit-backdrop-filter: blur(5px);
-    background: rgba(71, 71, 71, 0.75) !important;
+    backdrop-filter: blur(5px);
+    background: var(--panel-surface) !important;
     border-radius: 6px;
     box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.4);
     border: 1px solid rgba(255, 255, 255, 0.15);
@@ -407,6 +412,10 @@ button:active {
     opacity: 0.95;
 }
 
+.debug-line.warn { color: #ffd08a; }
+.debug-line.error { color: #ff9696; }
+
+
 .export-head,
 .coords-head {
     display: flex;
@@ -468,7 +477,6 @@ button:active {
 
 .camera-target-container {
     position: absolute;
-    bottom: 3.2vh;
     left: 50%;
     transform: translateX(-50%);
     display: flex;
@@ -524,30 +532,17 @@ button:active {
 }
 
 @media (max-width: 760px) {
-    .app {
-        overflow-y: auto;
-        pointer-events: auto;
-        padding: 12px;
-    }
-
     .panel {
-        position: relative;
-        inset: auto;
-        width: 100%;
+        width: 40vw;
         min-width: 0;
-        max-height: none;
-        margin-bottom: 12px;
+        padding: 10px;
     }
 
-    .camera-target-container {
-        position: relative;
-        bottom: auto;
-        left: auto;
-        transform: none;
-        justify-content: center;
-        margin-bottom: 12px;
-        width: 100%;
-    }
+    .panel-left { left: 1vw; }
+    .panel-right { right: 1vw; }
+
+    .camera-target-container { gap: 3px; }
+    .camera-target-btn { width: 32px; height: 32px; }
 }
 .editor-section {
     margin-bottom: 12px;
@@ -616,5 +611,412 @@ button:active {
     background: var(--bg-strong);
 }
 .app.is-testing .panel, .app.is-testing .camera-target-container, .app.is-testing .bone-overlay { display: none; }
-.camera-target-btn[data-target$="Hand"] { padding: 0 4px; font-size: 11px; font-weight: 700; }
 button:disabled { opacity: 0.5; cursor: default; }
+
+#app [hidden],
+.app.is-testing .sequence-editor {
+    display: none !important;
+}
+
+.app .camera-target-container {
+    top: 14px;
+    bottom: auto;
+}
+
+.editor-tabs {
+    position: sticky;
+    top: -18px;
+    z-index: 3;
+    display: flex;
+    gap: 4px;
+    margin: 0 -4px 12px;
+    padding: 5px 4px;
+    border-radius: 5px;
+    background: rgba(44, 44, 44, .94);
+}
+
+.editor-tabs button {
+    flex: 1;
+    padding-inline: 4px;
+    font-size: .8rem;
+}
+
+.editor-tabs button[aria-pressed="true"],
+.sequence-track > button[aria-pressed="true"] {
+    color: var(--accent);
+    border-color: var(--accent);
+}
+
+.sequence-editor {
+    position: absolute;
+    z-index: 40;
+    inset: auto 0 0;
+    height: var(--dock-height, 30vh);
+    min-height: 140px;
+    max-height: 65vh;
+    overflow: auto;
+    pointer-events: auto;
+    padding: 0 16px 10px;
+    background: var(--panel-surface);
+    -webkit-backdrop-filter: blur(5px);
+    backdrop-filter: blur(5px);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -5px 25px #0005;
+    scrollbar-width: thin;
+    scrollbar-color: #ffffff45 transparent;
+}
+
+.sequence-resize {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    height: 12px;
+    margin-inline: -16px;
+    display: grid;
+    place-items: center;
+    cursor: ns-resize;
+    touch-action: none;
+}
+
+.sequence-resize::before {
+    content: "";
+    width: 46px;
+    height: 3px;
+    border-radius: 99px;
+    background: #ffffff50;
+}
+
+.sequence-resize:hover::before,
+.sequence-resize:focus-visible::before {
+    background: var(--accent);
+}
+
+.sequence-editor header,
+.sequence-toolbar,
+.dock-buttons,
+.dock-tools,
+.dock-transport {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.sequence-editor header {
+    justify-content: space-between;
+    margin-bottom: 6px;
+}
+
+.sequence-editor header > div:first-child {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+}
+
+.sequence-editor h2,
+#sequenceInspector h3 {
+    font-size: .95rem;
+    margin: 0;
+}
+
+#sequenceDuration {
+    color: var(--muted);
+    font-size: .8rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.sequence-editor button {
+    min-height: 28px;
+    padding: 4px 9px;
+    font-size: .8rem;
+}
+
+.sequence-editor .animation-actions,
+.sequence-editor .playback-presets {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    margin: 0;
+    gap: 5px;
+}
+
+.dock-rate.field {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 0 5px;
+}
+
+.dock-rate input,
+.dock-rate select {
+    width: 70px;
+    min-height: 28px;
+    padding: 3px 6px;
+}
+
+.sequence-editor .timeline-box {
+    order: 1;
+    flex: 1 0 100%;
+    margin: 0;
+    padding: 6px 9px;
+}
+
+.sequence-editor .editor-feedback:empty,
+.sequence-toolbar:empty {
+    display: none;
+}
+
+.sequence-editor .editor-feedback {
+    margin: 3px 0 0;
+}
+
+.dock-tools {
+    margin-top: 6px;
+}
+
+.sequence-toolbar {
+    gap: 6px;
+}
+
+.sequence-toolbar .field {
+    margin: 0;
+}
+
+.sequence-toolbar input[type="number"] {
+    width: 115px;
+}
+
+.sequence-body {
+    margin-top: 6px;
+}
+
+.sequence-editor.is-compact {
+    height: auto;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.sequence-editor.is-compact .dock-tools,
+.sequence-editor.is-compact #clipTransport,
+.sequence-editor.is-compact .playback-presets,
+.sequence-editor.is-compact .sequence-track:nth-of-type(n + 3) {
+    display: none;
+}
+
+.sequence-editor.is-compact #sequenceLanes:empty {
+    display: none;
+}
+
+#sequenceLanes {
+    padding: 4px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+}
+
+#sequenceInspector {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.sequence-vector {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.sequence-vector input {
+    min-width: 0;
+    width: 100%;
+}
+
+.sequence-ruler {
+    display: flex;
+    justify-content: space-between;
+    margin: 0 82px 6px 100px;
+    font-size: .7rem;
+    color: var(--muted);
+}
+
+.sequence-track {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr) 76px;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 0;
+    border-top: 1px solid var(--line);
+}
+
+.sequence-track.is-selected {
+    background: #ff983e26;
+    box-shadow: inset 0 0 0 1px #ff983ec0;
+    border-radius: 5px;
+}
+
+.sequence-track.is-selected .sequence-block {
+    filter: brightness(1.25);
+}
+
+.sequence-track button {
+    min-width: 0;
+    font-size: .72rem;
+    padding: 3px 5px;
+    overflow-wrap: anywhere;
+}
+
+.sequence-rail {
+    position: relative;
+    min-height: 36px;
+    border-radius: 4px;
+    background: repeating-linear-gradient(90deg, #22252c 0, #22252c calc(25% - 1px), #414450 calc(25% - 1px), #414450 25%);
+}
+
+.sequence-rail::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 var(--sequence-cursor, 0%);
+    border-left: 1px solid var(--accent);
+    pointer-events: none;
+}
+
+.sequence-track .sequence-marker {
+    position: absolute;
+    top: 5px;
+    transform: translateX(-50%);
+    background: #493522;
+    touch-action: none;
+    white-space: nowrap;
+    z-index: 1;
+}
+
+.sequence-impact {
+    grid-column: 2 / -1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.sequence-editor .cinematic { grid-template-columns: 106px minmax(0, 1fr) 115px; min-height: 43px; }
+.scene-ruler { margin-left: 111px; margin-right: 120px; cursor: crosshair; }
+.sequence-lane-tools { display: flex; justify-content: end; gap: 4px; }
+.sequence-track .sequence-block {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    min-width: 12px;
+    border: 1px solid #7691be;
+    border-radius: 4px;
+    background: #28466c;
+    display: grid;
+    grid-template-columns: 7px minmax(0, 1fr) 7px;
+}
+.sequence-track .sequence-block.prop { background: #22514a; border-color: #62a791; }
+.sequence-track .sequence-block.fx { background: #54365d; border-color: #be85c7; }
+.sequence-track .sequence-block.event-block {
+    z-index: 2;
+    height: 25px;
+    bottom: auto;
+    background: #614022;
+    border-color: #c78e53;
+}
+.sequence-track .sequence-block button {
+    border: 0;
+    background: transparent;
+    color: #fff;
+    padding: 0 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    touch-action: none;
+    cursor: grab;
+}
+.sequence-track .sequence-block .sequence-handle { cursor: ew-resize; background: #ffffff2b; }
+.sequence-track .sequence-block button:hover { background: #ffffff22; }
+.sequence-track .sequence-marker { top: 0; z-index: 2; }
+
+
+.editor-tabs { flex-wrap: wrap; }
+.editor-tabs button { flex: 1 0 auto; }
+#sequenceInspector { margin-top: 10px; }
+.sequence-body { overflow-x: auto; }
+#sequenceLanes { --track-heading: 180px; }
+#sequenceLanes .sequence-track { grid-template-columns: var(--track-heading) minmax(0, 1fr); }
+#sequenceLanes .sequence-ruler { margin-left: calc(var(--track-heading) + 5px); margin-right: 0; }
+.sequence-track-head { display: grid; gap: 3px; min-width: 0; }
+.sequence-track-head > button { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sequence-track-head .sequence-lane-tools { justify-content: start; }
+.zoom-timeline { display: flex; align-items: center; gap: 6px; font-size: .78rem; }
+.zoom-timeline input { width: 100px; accent-color: var(--accent); }
+
+#sequenceInspector.off-tab { display: none; }
+
+.compact-icon {
+    display: inline-grid;
+    place-items: center;
+    min-width: 30px;
+    min-height: 29px;
+    font-size: 1rem;
+    line-height: 1;
+}
+.sequence-editor .compact-icon { padding: 3px 7px; }
+.sequence-track .sequence-block-edge {
+    position: absolute;
+    z-index: 3;
+    top: -6px;
+    padding: 1px 4px;
+    width: max-content;
+    min-height: 15px;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    border: 1px solid #ffffff60;
+    background: #242b34;
+    color: #ffe0a4;
+    font-size: .61rem;
+}
+.sequence-block-edge.is-ending { transform: translateX(-100%); }
+.sequence-track .sequence-marker { z-index: 4; }
+
+.particle-trigger-label {
+    display: inline-block;
+    padding: 6px 9px;
+    color: #e1c8f1;
+    font-size: .76rem;
+}
+
+
+.scene-ruler { position: relative; touch-action: none; user-select: none; }
+.scene-ruler > span { pointer-events: none; }
+.sequence-playhead {
+    position: absolute;
+    z-index: 5;
+    left: var(--sequence-cursor, 0%);
+    top: -3px;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 1px solid #ffc185;
+    background: var(--accent);
+    border-radius: 3px 3px 8px 8px;
+    transform: translateX(-50%);
+    cursor: ew-resize;
+    touch-action: none;
+}
+.sequence-playhead:hover, .sequence-playhead:focus-visible { background: #ffad63; }
+
+#sequenceLanes .cinematic .sequence-block { height: 26px; bottom: auto; touch-action: none; }
+#sequenceLanes .sequence-block.scene { background: #614557; border-color: #ed97b5; }
+#sequenceLanes .sequence-block button:nth-child(2) { cursor: grab; }
+#sequenceLanes .sequence-block button:nth-child(2):active { cursor: grabbing; }
+#sequenceLanes .sequence-rail { cursor: crosshair; }
+#sequenceLanes .sequence-track-head { min-width: 0; }
+#sequenceLanes .sequence-lane-tools { flex-wrap: wrap; }
+#sequenceLanes .cinematic.is-selected > .sequence-track-head > button { color: var(--accent); }
+
+#sequenceLanes .sequence-block.is-current { outline: 2px solid var(--accent); outline-offset: 1px; }
+#sequenceSettings .field { display: flex; align-items: center; gap: 5px; margin: 0; }
+#sequenceSettings .field input { width: 92px; min-height: 26px; }
+
+.app.editing-track #propsPane { display: none; }
+#sequenceInspector button { overflow-wrap: anywhere; white-space: normal; }

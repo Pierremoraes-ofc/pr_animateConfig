@@ -20,30 +20,14 @@
                 <button class="icon-button" data-action="close" data-i18n-title="close" data-icon="close"></button>
             </header>
 
-            <label class="field">
-                <span data-i18n="animationId"></span>
-                <input id="animationId" spellcheck="false" maxlength="64" placeholder="garrafa_dagua" required>
-                <small class="field-hint" data-i18n="animationIdHint"></small>
-            </label>
-
-            <label class="field">
-                <span data-i18n="animationLabel"></span>
-                <input id="animationLabel" maxlength="100">
-            </label>
-
-            <details class="editor-section">
-                <summary data-i18n="history"></summary>
-                <div class="paired-actions">
-                    <button type="button" id="restoreLast" data-i18n="restoreLast"></button>
-                    <button type="button" id="refreshCatalog" data-i18n="refreshCatalog"></button>
-                </div>
-                <label class="field">
-                    <span data-i18n="savedAnimations"></span>
-                    <select id="savedAnimation"></select>
-                </label>
-                <button type="button" id="restoreSaved" data-i18n="restoreSaved"></button>
-            </details>
-
+            <nav class="editor-tabs" aria-label="Painel de edição">
+                <button type="button" data-editor-tab="animation">Animação</button>
+                <button type="button" data-editor-tab="particles">Partículas</button>
+                <button type="button" data-editor-tab="props">Props</button>
+                <button type="button" data-editor-tab="actions">Ações</button>
+                <button type="button" data-editor-tab="scene">Cenário</button>
+            </nav>
+            <div id="animationPane">
             <div class="field">
                 <label for="animationPreset" data-i18n="preset"></label>
                 <select id="animationPreset"></select>
@@ -75,50 +59,49 @@
                 </label>
             </div>
 
-            <div class="grid grid-2">
-                <label class="field">
-                    <span data-i18n="duration"></span>
-                    <input id="duration" type="number" step="1">
-                </label>
-                <label class="field">
-                    <span data-i18n="playback"></span>
-                    <input id="playbackRate" type="text" inputmode="decimal" value="1" spellcheck="false">
-                </label>
-            </div>
-
-            <div class="playback-presets">
-                <button type="button" class="small" data-playback-rate="0.5" aria-pressed="false">0.5×</button>
-                <button type="button" class="small" data-playback-rate="1" aria-pressed="true">1×</button>
-                <button type="button" class="small" data-playback-rate="1.5" aria-pressed="false">1.5×</button>
-            </div>
+            <label class="field">
+                <span data-i18n="duration"></span>
+                <input id="duration" type="number" step="1">
+            </label>
 
             <div class="field">
                 <span data-i18n="quickFlags"></span>
                 <div id="flagButtons" class="segmented"></div>
             </div>
 
-            <div class="actions animation-actions">
-                <button class="primary" data-action="playAnimation" data-i18n="play"></button>
-                <button data-action="pauseAnimation" data-i18n="pause"></button>
-                <button data-action="stopAnimation" data-i18n="stop"></button>
-                <button data-action="clearAll" data-i18n="clear"></button>
+            </div>
+            <div id="particlesPane" hidden>
+                <button id="sequenceAddFx" type="button">Adicionar trilha de partícula</button>
+                
+            </div>
+            <div id="propsPane" hidden>
+            <label class="field">
+                <span data-i18n="attachedProps"></span><small id="propStatus"></small>
+                <select id="attachedProp"></select>
+            </label>
+            <div class="field">
+                <label for="propPreset" data-i18n="prop"></label>
+                <select id="propPreset"></select>
             </div>
 
-            <div class="timeline-box">
-                <div class="timeline-head">
-                    <span data-i18n="timeline"></span>
-                    <output id="timelineValue">00:00.00 / 00:00.00</output>
-                </div>
-                <input id="animationTimeline" class="timeline-range" type="range" min="0" max="1000" step="1" value="0">
-                <div class="paired-actions timeline-actions">
-                    <button type="button" id="previousFrame" data-i18n-title="frameBack">−0.05 s</button>
-                    <button type="button" id="nextFrame" data-i18n-title="frameForward">+0.05 s</button>
-                    <button type="button" id="testAnimation" data-i18n="testAnimation"></button>
-                </div>
-                <small data-i18n="timelineHint"></small>
-                <output id="editorFeedback" class="editor-feedback" aria-live="polite"></output>
+            <div class="field">
+                <label for="propModel" data-i18n="customModel"></label>
+                <input id="propModel" spellcheck="false" placeholder="prop_cs_burger_01">
             </div>
 
+            <div class="paired-actions">
+                <button class="primary" data-action="spawnProp" data-i18n="addProp"></button>
+                <button id="replaceProp" data-i18n="replaceProp"></button>
+                <button id="togglePropVisibility" data-i18n="hideProp"></button>
+                <button data-action="deleteProp" data-i18n="delete"></button>
+            </div>
+                <div class="paired-actions">
+                    <button id="sequenceAddProp" type="button">Adicionar trilha de prop</button>
+                    <button id="openPropFromActions" type="button">Osso e posição</button>
+                </div>
+            </div>
+            <div id="actionsPane" hidden></div>
+            <div id="scenePane" hidden>
             <details class="editor-section">
                 <summary data-i18n="scene"></summary>
                 <div class="grid grid-2">
@@ -155,42 +138,8 @@
                 </div>
             </details>
 
-            <div class="export-box">
-                <div class="export-head">
-                    <span data-i18n="generatedConfig"></span>
-                    <div>
-                        <button class="small" data-action="generate" data-i18n="generate"></button>
-                        <button class="small" data-action="copyLua" data-i18n="copy"></button>
-                    </div>
-                </div>
-                <div class="grid grid-2">
-                    <label class="field">
-                        <span data-i18n="exportFormat"></span>
-                        <select id="exportFormat">
-                            <option value="lua">Lua</option>
-                            <option value="json">JSON</option>
-                            <option value="native">AttachEntityToEntity</option>
-                            <option value="values" data-i18n="exportValues"></option>
-                            <option value="scully">Scully Emote Menu</option>
-                        </select>
-                    </label>
-                    <label class="field">
-                        <span data-i18n="exportScope"></span>
-                        <select id="exportScope">
-                            <option value="all" data-i18n="allProps"></option>
-                            <option value="selected" data-i18n="selectedProp"></option>
-                        </select>
-                    </label>
-                </div>
-                <output id="exportFeedback" class="editor-feedback" aria-live="polite"></output>
-                <textarea id="output" spellcheck="false" readonly></textarea>
-                <button class="full" data-action="saveConfig" data-i18n="saveJson"></button>
             </div>
-
-            <div class="debug-box">
-                <div class="debug-head" data-i18n="debug"></div>
-                <div id="debugLog" class="debug-log"></div>
-            </div>
+            <div id="sequenceInspector" class="editor-section" aria-label="Configuração da trilha" hidden></div>
         </section>
 
         <div class="camera-target-container">
@@ -203,41 +152,30 @@
             <button class="camera-target-btn" data-target="foot" data-i18n-title="camFoot">
                 <i class="fa-solid fa-shoe-prints"></i>
             </button>
-            <button class="camera-target-btn" data-target="leftHand" data-i18n-title="leftHandBones" data-i18n="leftHandShort"></button>
-            <button class="camera-target-btn" data-target="rightHand" data-i18n-title="rightHandBones" data-i18n="rightHandShort"></button>
         </div>
 
-        <section class="panel panel-right">
+        <section id="propPanel" class="panel panel-right" hidden>
             <header class="panel-header">
                 <div>
-                    <p class="eyebrow" data-i18n="propAttach"></p>
-                    <h2 id="propStatus"></h2>
+                    <p class="eyebrow" >Ferramentas</p>
+                    <h2 id="transformTitle">Osso e posição</h2>
                 </div>
-                <button id="gizmoState" class="status-pill"></button>
+                <div class="dock-buttons">
+                    <button id="gizmoState" class="status-pill"></button>
+                    <button id="closePropPanel" type="button" aria-label="Fechar ferramentas">×</button>
+                </div>
             </header>
 
-            <label class="field">
-                <span data-i18n="attachedProps"></span>
-                <select id="attachedProp"></select>
-            </label>
-            <div class="field">
-                <label for="propPreset" data-i18n="prop"></label>
-                <select id="propPreset"></select>
-            </div>
-
-            <div class="field">
-                <label for="propModel" data-i18n="customModel"></label>
-                <input id="propModel" spellcheck="false" placeholder="prop_cs_burger_01">
-            </div>
-
-            <div class="paired-actions">
-                <button class="primary" data-action="spawnProp" data-i18n="addProp"></button>
-                <button id="replaceProp" data-i18n="replaceProp"></button>
-                <button id="togglePropVisibility" data-i18n="hideProp"></button>
-                <button data-action="deleteProp" data-i18n="delete"></button>
-            </div>
+            <nav class="editor-tabs" aria-label="Ferramentas">
+                <button type="button" data-tool-tab="transform">Posição</button>
+                <button type="button" data-tool-tab="export">Salvar</button>
+                <button type="button" data-tool-tab="history">Catálogo</button>
+                <button type="button" data-tool-tab="debug">Debug</button>
+            </nav>
             <output id="propFeedback" class="editor-feedback" aria-live="polite"></output>
 
+            <div id="transformTool">
+            <div id="boneTools">
             <label class="field">
                 <span data-i18n="boneRegion"></span>
                 <select id="boneRegion">
@@ -266,6 +204,8 @@
                 </label>
             </div>
 
+            </div>
+            <div id="propRotationTools">
             <div class="field">
                 <label for="rotationOrder" data-i18n="rotationOrder"></label>
                 <select id="rotationOrder">
@@ -283,6 +223,7 @@
                 <span data-i18n="preserveRotation"></span>
             </label>
 
+            </div>
             <div class="coords">
                 <div class="coords-head">
                     <span data-i18n="position"></span>
@@ -328,6 +269,148 @@
             <footer class="hint">
                 <span data-i18n="backspaceHint"></span>
             </footer>
+            </div>
+            <div id="exportTool" hidden>
+            <label class="field">
+                <span data-i18n="animationId"></span>
+                <input id="animationId" spellcheck="false" maxlength="64" placeholder="garrafa_dagua" required>
+                <small class="field-hint" data-i18n="animationIdHint"></small>
+            </label>
+
+            <label class="field">
+                <span data-i18n="animationLabel"></span>
+                <input id="animationLabel" maxlength="100">
+            </label>
+
+            <div class="export-box">
+                <div class="export-head">
+                    <span data-i18n="generatedConfig"></span>
+                    <div>
+                        <button class="small" data-action="generate" data-i18n="generate"></button>
+                        <button class="small" data-action="copyLua" data-i18n="copy"></button>
+                    </div>
+                </div>
+                <div class="grid grid-2">
+                    <label class="field">
+                        <span data-i18n="exportFormat"></span>
+                        <select id="exportFormat">
+                            <option value="lua">Tabela Lua</option>
+                            <option value="lua_function">Função Lua</option>
+                            <option value="json">JSON</option>
+                            <option value="native">AttachEntityToEntity</option>
+                            <option value="values" data-i18n="exportValues"></option>
+                            <option value="scully">Scully Emote Menu</option>
+                        </select>
+                    </label>
+                    <label class="field">
+                        <span data-i18n="exportScope"></span>
+                        <select id="exportScope">
+                            <option value="all" data-i18n="allProps"></option>
+                            <option value="selected" data-i18n="selectedProp"></option>
+                        </select>
+                    </label>
+                </div>
+                <output id="exportFeedback" class="editor-feedback" aria-live="polite"></output>
+                <textarea id="output" spellcheck="false" readonly></textarea>
+                <button class="full" data-action="saveConfig" data-i18n="saveJson"></button>
+            </div>
+
+            </div>
+            <div id="historyTool" hidden>
+            <details class="editor-section">
+                <summary data-i18n="history"></summary>
+                <div class="paired-actions">
+                    <button type="button" id="restoreLast" data-i18n="restoreLast"></button>
+
+                </div>
+                <label class="field">
+                    <span>Animações recentes</span>
+                    <select id="savedAnimation"></select>
+                </label>
+                <button type="button" id="restoreSaved">Abrir do histórico</button>
+            </details>
+            <details class="editor-section" open>
+                <summary>Animações salvas no servidor</summary>
+                <label class="field">
+                    <span>Roteiro salvo</span>
+                    <select id="serverAnimation"><option value="">Selecione um roteiro</option></select>
+                </label>
+                <div class="paired-actions">
+                    <button type="button" id="refreshCatalog">Atualizar lista</button>
+                    <button type="button" id="restoreServer" disabled>Carregar para editar</button>
+                </div>
+            </details>
+
+            </div>
+            <div id="debugTool" hidden>
+            <div class="debug-box">
+                <div class="debug-head" data-i18n="debug"></div>
+                <div id="debugLog" class="debug-log"></div>
+            </div>
+            </div>
+        </section>
+        <section id="sequenceEditor" class="sequence-editor" aria-label="Trilhas do roteiro">
+            <div id="sequenceResize" class="sequence-resize" role="separator" aria-label="Altura da linha do tempo" aria-orientation="horizontal" tabindex="0"></div>
+            <header>
+                <div><h2>Trilhas do roteiro</h2><output id="sequenceDuration"></output></div>
+                <div class="dock-buttons">
+                    <button id="openSequence" type="button" hidden>Expandir trilhas</button>
+                    <button id="closeSequence" type="button">Recolher trilhas</button>
+                    <button id="togglePropPanel" type="button" aria-expanded="false">Ferramentas</button>
+                </div>
+            </header>
+            <div class="dock-transport">
+                <label class="zoom-timeline">Zoom da trilha
+                    <input id="timelineZoom" type="range" min="0.25" max="8" step="0.25" value="1">
+                    <output id="zoomValue" for="timelineZoom">100%</output>
+                </label>
+            <div class="actions animation-actions">
+                <button class="primary" data-action="playAnimation" data-i18n="play" data-symbol="play"></button>
+                <button data-action="pauseAnimation" data-i18n="pause" data-symbol="pause"></button>
+                <button data-action="stopAnimation" data-i18n="stop" data-symbol="stop"></button>
+                <button data-action="clearAll" data-i18n="clear"></button>
+            </div>
+
+            <div id="clipTransport" class="timeline-box">
+                <div class="timeline-head">
+                    <span data-i18n="timeline"></span>
+                    <output id="timelineValue">00:00.00 / 00:00.00</output>
+                </div>
+                <input id="animationTimeline" class="timeline-range" type="range" min="0" max="1000" step="1" value="0">
+                <div class="paired-actions timeline-actions">
+                    <button type="button" id="previousFrame" data-i18n-title="frameBack">−0.05 s</button>
+                    <button type="button" id="nextFrame" data-i18n-title="frameForward">+0.05 s</button>
+                    <button type="button" id="testAnimation" data-i18n="testAnimation"></button>
+                </div>
+                <small data-i18n="timelineHint"></small>
+
+            </div>
+
+                <label class="field dock-rate" id="sceneRateField" hidden>
+                    <span>Velocidade do roteiro</span>
+                    <select id="sequenceSpeed">
+                        <option value="0.5">0,5×</option><option value="1" selected>1×</option>
+                        <option value="1.5">1,5×</option><option value="2">2×</option><option value="2.1">2,1×</option><option value="3.5">3,5×</option>
+                    </select>
+                </label>
+                <label class="field dock-rate" id="clipRateField">
+                    <span data-i18n="playback"></span>
+                    <input id="playbackRate" type="text" inputmode="decimal" value="1" spellcheck="false">
+                </label>
+                <div class="playback-presets" id="clipPlaybackPresets">
+                    <button type="button" class="small" data-playback-rate="0.5" aria-pressed="false">0.5×</button>
+                    <button type="button" class="small" data-playback-rate="1" aria-pressed="true">1×</button>
+                    <button type="button" class="small" data-playback-rate="1.5" aria-pressed="false">1.5×</button>
+                </div>
+            </div>
+            <div class="dock-tools">
+                <div id="sequenceSettings" class="sequence-toolbar"></div>
+                <button id="previewClip" type="button" hidden>Prévia do clipe avulso</button>
+                <button id="sequencePreview" type="button" hidden>Testar roteiro em movimento</button>
+            </div>
+            <output id="editorFeedback" class="editor-feedback" aria-live="polite"></output>
+            <output id="sequenceStatus" class="editor-feedback" aria-live="polite"></output>
+            <div class="sequence-body"><div id="sequenceLanes"></div></div>
         </section>
     </main>
     <script type="module" src="main.js"></script>

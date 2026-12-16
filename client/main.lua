@@ -4,6 +4,10 @@ local controlsThreadRunning = false
 local pauseHoldThreadRunning = false
 local timelineThreadRunning = false
 local gizmoActive = false
+local trackGizmoEntities
+local stopTrackFx
+local stopGizmoFx
+local protectedEditorPed
 local saveRequestId = 0
 local pendingSaveCallbacks = {}
 local cameraTargetDummy = nil
@@ -11,6 +15,7 @@ local currentCameraTarget = "waist"
 local editorSession = 0
 local animationRequest = 0
 local movementTesting = false
+local sequencePreview = false
 local stopMovementTest
 local scene = {}
 local sceneOverrides = {}
@@ -316,6 +321,23 @@ local function sendVisible(visible)
     })
 end
 
+local function protectEditorPed(ped)
+    if protectedEditorPed and protectedEditorPed.entity == ped then return end
+    if protectedEditorPed and protectedEditorPed.changed and DoesEntityExist(protectedEditorPed.entity) then
+        SetEntityCanBeDamaged(protectedEditorPed.entity, true)
+    end
+    protectedEditorPed = nil
+    if ped and DoesEntityExist(ped) then
+        local damageable = GetEntityCanBeDamaged(ped)
+        if damageable then SetEntityCanBeDamaged(ped, false) end
+        protectedEditorPed = { entity = ped, changed = damageable }
+    end
+end
+
+local function clearTrackFx()
+    if stopTrackFx then stopTrackFx(); stopTrackFx = nil end
+end
+
 local function startControlsThread()
     if controlsThreadRunning then return end
 
@@ -329,12 +351,13 @@ local function startControlsThread()
             21, 22, 36, 44, -- sprint/jump/duck/cover
             37, 45, 47, 58, -- weapon/reload/actions
             140, 141, 142, 143, -- melee
-            200, 202, 322, -- pause/back
+            200, 202, 322, 245, -- pause/back/chat
         }
 
         while isOpen do
+            protectEditorPed(PlayerPedId())
             if movementTesting then
-                local exit = Config.CloseKey or 177
+                local exit = Config.CloseKey or 194
                 DisableControlAction(0, exit, true)
                 if IsDisabledControlJustPressed(0, exit) or IsEntityDead(PlayerPedId()) then stopMovementTest() end
             elseif not gizmoActive then
@@ -363,8 +386,7 @@ local function getCameraBoneId(target)
     end
 
     if target == "foot" then return 14201 end
-    if target == "leftHand" then return 18905 end
-    if target == "rightHand" then return 57005 end
+    if target == "pelvis" then return 11816 end
     return 24818
 end
 
@@ -577,9 +599,10 @@ local function quaternionMultiply(ax, ay, az, aw, bx, by, bz, bw)
         aw * bw - ax * bx - ay * by - az * bz
 end
 
-local function createBoneTransformAnchor()
+local function createBoneTransformAnchor(settings, target, worldPoint)
+    settings = settings or propData
     local ped, session = PlayerPedId(), editorSession
-    if not DoesEntityExist(ped) or not propData.boneId then return nil end
+    if not DoesEntityExist(ped) or not settings.boneId then return nil end
 
     local modelHash = GetHashKey("prop_ld_test_01")
     RequestModel(modelHash)
@@ -592,7 +615,7 @@ local function createBoneTransformAnchor()
         end
     end
 
-    local coords = GetEntityCoords(ped)
+    local coords = worldPoint or GetEntityCoords(target or ped)
     local anchor = CreateObjectNoOffset(modelHash, coords.x, coords.y, coords.z, false, false, false)
     SetModelAsNoLongerNeeded(modelHash)
     if not anchor or anchor == 0 or not DoesEntityExist(anchor) then return nil end
@@ -601,24 +624,27 @@ local function createBoneTransformAnchor()
     SetEntityVisible(anchor, false, false)
     SetEntityCollision(anchor, false, false)
 
-    AttachEntityToEntity(
-        anchor, ped, GetPedBoneIndex(ped, propData.boneId),
-        0.0, 0.0, 0.0,
-        0.0, 0.0, 0.0,
-        false, false, false, true,
-        propData.rotOrder, true
-    )
+    if not worldPoint then
+        AttachEntityToEntity(
+            anchor, target or ped, target and -1 or GetPedBoneIndex(ped, settings.boneId),
+            0.0, 0.0, 0.0,
+            0.0, 0.0, 0.0,
+            false, false, false, not target,
+            settings.rotOrder, true
+        )
+    end
     Wait(0)
     return anchor
 end
 
-local function captureWorldTransformAsBoneOffset(sourceEntity, existingAnchor)
-    local entity = sourceEntity or propData.entity
-    if not entity or not DoesEntityExist(entity) or not propData.boneId then return false end
+local function captureWorldTransformAsBoneOffset(sourceEntity, existingAnchor, settings)
+    settings = settings or propData
+    local entity = sourceEntity or settings.entity
+    if not entity or not DoesEntityExist(entity) or not settings.boneId then return false end
 
     local anchor = existingAnchor
     local ownsAnchor = not anchor or not DoesEntityExist(anchor)
-    if ownsAnchor then anchor = createBoneTransformAnchor() end
+    if ownsAnchor then anchor = createBoneTransformAnchor(settings) end
     if not anchor or not DoesEntityExist(anchor) then return false end
     if not DoesEntityExist(entity) then
         if ownsAnchor then deleteEntity(anchor) end
@@ -632,11 +658,11 @@ local function captureWorldTransformAsBoneOffset(sourceEntity, existingAnchor)
     local lx, ly, lz, lw = quaternionMultiply(-ax, -ay, -az, aw, ex, ey, ez, ew)
 
     SetEntityQuaternion(entity, lx, ly, lz, lw)
-    local rotation = GetEntityRotation(entity, propData.rotOrder)
+    local rotation = GetEntityRotation(entity, settings.rotOrder)
     SetEntityQuaternion(entity, ex, ey, ez, ew)
 
-    propData.offset = vector3(offset.x, offset.y, offset.z)
-    propData.rot = vector3(rotation.x, rotation.y, rotation.z)
+    settings.offset = vector3(offset.x, offset.y, offset.z)
+    settings.rot = vector3(rotation.x, rotation.y, rotation.z)
     if ownsAnchor then deleteEntity(anchor) end
     return true
 end
@@ -657,14 +683,6 @@ local function createGizmoHandle(entity)
     return handle
 end
 
-local function syncGizmoHandleToProp(handle, entity)
-    if not handle or not DoesEntityExist(handle) or not entity or not DoesEntityExist(entity) then return end
-
-    local coords = GetEntityCoords(entity)
-    local qx, qy, qz, qw = GetEntityQuaternion(entity)
-    SetEntityCoordsNoOffset(handle, coords.x, coords.y, coords.z, false, false, false)
-    SetEntityQuaternion(handle, qx, qy, qz, qw)
-end
 local function restoreAnimationEditorFocus()
     local session = editorSession
     Wait(125)
@@ -673,7 +691,7 @@ local function restoreAnimationEditorFocus()
     startEditorCamera(currentCameraTarget)
     if not isOpen or session ~= editorSession or movementTesting then return end
     SetNuiFocus(true, true)
-    if SetNuiFocusKeepInput then SetNuiFocusKeepInput(true) end
+    if SetNuiFocusKeepInput then SetNuiFocusKeepInput(false) end
 end
 local function resetAll()
     debugAction("state:reset", {})
@@ -702,7 +720,7 @@ end
 
 local function normalizePlaybackRate(value)
     local rate = tonumber(value)
-    if rate and rate > 0.0 and rate <= 3.4028234e38 then return rate end
+    if rate and rate > 0.0 and rate <= 3.4028234e38 then return AnimateSequenceSchema.safeSpeed(rate) end
     return 1.0
 end
 
@@ -820,7 +838,6 @@ local function startPausedAnimationHold()
                 and isPlaying(ped)
             then
                 SetEntityAnimCurrentTime(ped, currentAnimation.dict, currentAnimation.anim, currentAnimation.pausedTime)
-                SetEntityAnimSpeed(ped, currentAnimation.dict, currentAnimation.anim, 0.0)
             else
                 debugAction("anim:pause:lost", {
                     dict = currentAnimation.dict,
@@ -834,6 +851,16 @@ local function startPausedAnimationHold()
 
         pauseHoldThreadRunning = false
     end)
+end
+
+local function holdEditorPose(ped, phase)
+    -- Holding the phase keeps the ped in place without zeroing the task's
+    -- playback speed. The same task can advance when the hold ends.
+    currentAnimation.paused = true
+    currentAnimation.pausedTime = phase
+    currentAnimation.lastTime = phase
+    SetEntityAnimCurrentTime(ped, currentAnimation.dict, currentAnimation.anim, phase)
+    startPausedAnimationHold()
 end
 
 local function pauseCurrentAnimation()
@@ -865,13 +892,7 @@ local function pauseCurrentAnimation()
 
     local animTime = GetEntityAnimCurrentTime(ped, currentAnimation.dict, currentAnimation.anim)
     if animTime < 0.0 then animTime = currentAnimation.lastTime or 0.0 end
-    currentAnimation.paused = true
-    currentAnimation.pausedTime = animTime
-    currentAnimation.lastTime = animTime
-
-    SetEntityAnimCurrentTime(ped, currentAnimation.dict, currentAnimation.anim, animTime)
-    SetEntityAnimSpeed(ped, currentAnimation.dict, currentAnimation.anim, 0.0)
-    startPausedAnimationHold()
+    holdEditorPose(ped, animTime)
 
     debugAction("anim:pause:result", {
         dict = currentAnimation.dict,
@@ -888,47 +909,48 @@ local function startTimelineThread()
     timelineThreadRunning = true
     CreateThread(function()
         while isOpen do
-            local phase = currentAnimation.paused and (currentAnimation.lastTime or currentAnimation.pausedTime) or currentAnimation.lastTime or 0.0
-            local playing = false
-            local ped = PlayerPedId()
+            if not sequencePreview then
+                local phase = currentAnimation.paused and (currentAnimation.lastTime or currentAnimation.pausedTime) or currentAnimation.lastTime or 0.0
+                local playing = false
+                local ped = PlayerPedId()
 
-            if ped and ped ~= 0 and DoesEntityExist(ped) and currentAnimation.dict and currentAnimation.anim then
-                playing = isPlaying(ped)
-                if playing and not currentAnimation.paused then
-                    local duration = getCurrentAnimationDuration()
-                    local now = GetGameTimer()
-                    if duration > 0.0 and currentAnimation.startedAt > 0 then
-                        local elapsed = (now - currentAnimation.startedAt) / 1000.0
-                        phase = (currentAnimation.startPhase or 0.0)
-                            + ((elapsed * (currentAnimation.effectiveRate or 1.0)) / duration)
-                        if (currentAnimation.flags or 0) % 2 == 1 then
-                            phase = phase % 1.0
-                        else
-                            phase = math.min(1.0, phase)
+                if ped and ped ~= 0 and DoesEntityExist(ped) and currentAnimation.dict and currentAnimation.anim then
+                    playing = isPlaying(ped)
+                    if playing and not currentAnimation.paused then
+                        local duration = getCurrentAnimationDuration()
+                        local now = GetGameTimer()
+                        if duration > 0.0 and currentAnimation.startedAt > 0 then
+                            local elapsed = (now - currentAnimation.startedAt) / 1000.0
+                            phase = (currentAnimation.startPhase or 0.0)
+                                + ((elapsed * (currentAnimation.effectiveRate or 1.0)) / duration)
+                            if (currentAnimation.flags or 0) % 2 == 1 then
+                                phase = phase % 1.0
+                            else
+                                phase = math.min(1.0, phase)
+                            end
+                        end
+                        currentAnimation.lastTime = phase
+                        local rate = currentAnimation.playbackRate
+                        if currentAnimation.startedAt > 0 and rate ~= currentAnimation.effectiveRate then
+                            SetEntityAnimSpeed(ped, currentAnimation.dict, currentAnimation.anim, rate)
+                            -- Continue the timeline from the same position at the new speed.
+                            currentAnimation.startPhase = phase
+                            currentAnimation.startedAt = now
+                            currentAnimation.effectiveRate = rate
                         end
                     end
-                    currentAnimation.lastTime = phase
-                    local rate = currentAnimation.playbackRate
-                    if currentAnimation.startedAt > 0 and rate ~= currentAnimation.effectiveRate then
-                        SetEntityAnimSpeed(ped, currentAnimation.dict, currentAnimation.anim, rate)
-                        -- Continue the timeline from the same position at the new speed.
-                        currentAnimation.startPhase = phase
-                        currentAnimation.startedAt = now
-                        currentAnimation.effectiveRate = rate
-                    end
                 end
+
+                SendNUIMessage({
+                    action = "animationTimeline",
+                    phase = math.max(0.0, math.min(1.0, tonumber(phase) or 0.0)),
+                    durationSeconds = getCurrentAnimationDuration(),
+                    paused = currentAnimation.paused == true,
+                    playing = playing,
+                    dict = currentAnimation.dict,
+                    anim = currentAnimation.anim,
+                })
             end
-
-            SendNUIMessage({
-                action = "animationTimeline",
-                phase = math.max(0.0, math.min(1.0, tonumber(phase) or 0.0)),
-                durationSeconds = getCurrentAnimationDuration(),
-                paused = currentAnimation.paused == true,
-                playing = playing,
-                dict = currentAnimation.dict,
-                anim = currentAnimation.anim,
-            })
-
             Wait(75)
         end
 
@@ -1029,6 +1051,38 @@ local function drawBackdrop(position)
     drawChromaQuad(a, b, c, d)
 end
 
+-- A edição e a reprodução por ID compartilham a mesma cena local.
+function AnimateSequence.applySceneAt(run, time)
+    local current
+    for _, item in ipairs(run.sequence.scenes) do
+        if time >= item.start and time < item.finish and (not current or item.start >= current.start) then current = item end
+    end
+    if current ~= run.currentScene then
+        if current then
+            run.previousScene = run.previousScene or scene
+            updateScene(current)
+        else
+            AnimateSequence.restoreScene(run)
+        end
+        run.currentScene = current
+    end
+    if current and (not isOpen or movementTesting) then
+        if scene.backdrop then drawBackdrop(GetEntityCoords(run.ped)) end
+        if GetGameTimer() >= (run.weatherAt or 0) then
+            applySceneWeather()
+            run.weatherAt = GetGameTimer() + 500
+        end
+    end
+end
+
+function AnimateSequence.restoreScene(run)
+    if not run.previousScene then return end
+    clearSceneOverrides()
+    scene = run.previousScene
+    run.previousScene, run.currentScene = nil, nil
+    if isOpen and not movementTesting then applySceneWeather() end
+end
+
 local function startSceneThread()
     local session = editorSession
     CreateThread(function()
@@ -1064,6 +1118,7 @@ end
 
 stopMovementTest = function()
     if not movementTesting then return end
+    if sequencePreview then AnimateSequence.stop("cancelled"); return end
     movementTesting = false
     applySceneWeather()
     CreateThread(restoreAnimationEditorFocus)
@@ -1077,9 +1132,10 @@ local function forceOpenUi(source)
 
     editorSession = editorSession + 1
     isOpen = true
+    protectEditorPed(PlayerPedId())
     SetNuiFocus(true, true)
     if SetNuiFocusKeepInput then
-        SetNuiFocusKeepInput(true)
+        SetNuiFocusKeepInput(false)
     end
     startControlsThread()
     startTimelineThread()
@@ -1097,6 +1153,13 @@ local function openUi(source)
     return forceOpenUi(source or "open")
 end
 
+local function clearSequencePose()
+    AnimateSequence.clearPose()
+    for _, prop in ipairs(editorProps) do
+        if DoesEntityExist(prop.entity) then SetEntityVisible(prop.entity, prop.visible ~= false, false) end
+    end
+end
+
 local function closeUi()
     if not isOpen then return end
 
@@ -1109,6 +1172,11 @@ local function closeUi()
     isOpen = false
     editorSession = editorSession + 1
     gizmoActive = false
+    clearTrackFx()
+    if stopGizmoFx then stopGizmoFx(); stopGizmoFx = nil end
+    protectEditorPed(nil)
+    if sequencePreview then sequencePreview = false; AnimateSequence.stop("cancelled") end
+    clearSequencePose()
     stopEditorCamera()
     clearSceneOverrides()
     scene = {}
@@ -1121,10 +1189,11 @@ local function closeUi()
 end
 
 local function stopSavedAnimation()
+    AnimateSequence.stop("cancelled")
     savedPlayback.token = savedPlayback.token + 1
 
     if savedPlayback.ped and DoesEntityExist(savedPlayback.ped) and savedPlayback.dict and savedPlayback.anim then
-        StopAnimTask(savedPlayback.ped, savedPlayback.dict, savedPlayback.anim, 8.0)
+        StopAnimTask(savedPlayback.ped, savedPlayback.dict, savedPlayback.anim, 8.1)
     end
 
     for i = 1, #savedPlayback.props do
@@ -1158,14 +1227,12 @@ local function requestRuntimeAnimDict(dict, timeout)
     return true
 end
 
-local function playSavedAnimation(id, durationSeconds)
-    id = tostring(id or ""):lower():gsub("%s+", "_"):gsub("[^%w_-]", ""):sub(1, 64)
-    local entry = savedAnimationCatalog[id]
-    if type(entry) ~= "table" or type(entry.animation) ~= "table" then
-        bridgeDebug("warn", ("[pr_animateConfig] ID de animacao nao encontrado: %s"):format(id))
-        return false
+local function playAnimationConfig(entry, durationSeconds, options)
+    if type(durationSeconds) == 'table' and options == nil then
+        options, durationSeconds = durationSeconds, nil
     end
-
+    if options ~= nil and type(options) ~= 'table' then return false, 'Opções de reprodução inválidas.' end
+    if type(entry) ~= "table" or type(entry.animation) ~= "table" then return false, "Configuração inválida." end
     local animation = entry.animation
     if type(animation.dict) ~= "string" or animation.dict == ""
         or type(animation.anim) ~= "string" or animation.anim == ""
@@ -1174,6 +1241,10 @@ local function playSavedAnimation(id, durationSeconds)
     end
 
     stopSavedAnimation()
+    if entry.sequence then
+        return AnimateSequence.start(entry, false, options and options.onFinish, nil, nil,
+            options and options.props, options and options.weaponPlayback, options and options.onWeaponVisible)
+    end
     if not requestRuntimeAnimDict(animation.dict, 5000) then return false end
 
     local ped = PlayerPedId()
@@ -1183,6 +1254,8 @@ local function playSavedAnimation(id, durationSeconds)
         taskDuration = math.floor(overrideSeconds * 1000)
     end
 
+    local flag = math.floor(tonumber(animation.flag) or 0)
+    if options and options.weaponPlayback then flag = flag & ~(1 | 2 | 1048576) end
     TaskPlayAnim(
         ped,
         animation.dict,
@@ -1190,7 +1263,7 @@ local function playSavedAnimation(id, durationSeconds)
         math.abs(tonumber(animation.blendIn) or 8.0),
         math.abs(tonumber(animation.blendOut) or 8.0),
         taskDuration,
-        math.floor(tonumber(animation.flag) or 0),
+        flag,
         0.0,
         false,
         false,
@@ -1243,19 +1316,31 @@ local function playSavedAnimation(id, durationSeconds)
     end
 
     bridgeDebug("success", ("[pr_animateConfig] Animacao '%s' executada por %s segundo(s)."):format(
-        id,
+        entry.id or "Lua",
         overrideSeconds and tostring(overrideSeconds) or "duracao configurada"
     ))
     return true
+end
+
+local function playSavedAnimation(id, durationSeconds, options)
+    id = tostring(id or ""):lower():gsub("%s+", "_"):gsub("[^%w_-]", ""):sub(1, 64)
+    local entry = savedAnimationCatalog[id]
+    if not entry then
+        bridgeDebug("warn", ("[pr_animateConfig] ID de animacao nao encontrado: %s"):format(id))
+        return false
+    end
+    return playAnimationConfig(entry, durationSeconds, options)
 end
 
 RegisterNetEvent("pr_animateConfig:client:setCatalog", function(animations)
     savedAnimationCatalog = type(animations) == "table" and animations or {}
 end)
 
-RegisterNetEvent("pr_animateConfig:client:playSaved", function(id, durationSeconds)
+RegisterNetEvent("pr_animateConfig:client:playSaved", function(id, durationSeconds, options)
+    if source ~= 65535 then return end
     CreateThread(function()
-        playSavedAnimation(id, durationSeconds)
+        local ok, reason = playSavedAnimation(id, durationSeconds, options)
+        if not ok and reason then bridgeDebug("warn", reason) end
     end)
 end)
 
@@ -1305,7 +1390,7 @@ RegisterNUICallback("pageReady", function(_, cb)
 end)
 
 local function editorReady()
-    return isOpen and not movementTesting and not gizmoActive and not propOperation
+    return isOpen and not movementTesting and not sequencePreview and not gizmoActive and not propOperation
 end
 
 local function readAnimation(data)
@@ -1320,7 +1405,7 @@ local function readAnimation(data)
     }
 end
 
-local function playEditorAnimation(data, allowResume)
+local function playEditorAnimation(data, allowResume, updateSpeed)
     local clip = readAnimation(data)
     if not clip then return false, "animation_unavailable" end
 
@@ -1333,21 +1418,51 @@ local function playEditorAnimation(data, allowResume)
         currentAnimation.startPhase = currentAnimation.pausedTime
         currentAnimation.lastTime = currentAnimation.startPhase
         currentAnimation.startedAt = GetGameTimer()
+        if updateSpeed ~= false and currentAnimation.effectiveRate ~= clip.playbackRate then
+            SetEntityAnimSpeed(ped, clip.dict, clip.anim, clip.playbackRate)
+        end
         currentAnimation.effectiveRate = clip.playbackRate
-        SetEntityAnimSpeed(ped, clip.dict, clip.anim, clip.playbackRate)
         return true
     end
     return playCurrentAnimation()
 end
 
+RegisterNUICallback("sequenceClipDuration", function(data, cb)
+    if not editorReady() then return cb({ ok = false, error = "Editor ocupado." }) end
+    local clip, session = readAnimation(data), editorSession
+    if not clip then return cb({ ok = false, error = "Selecione um clipe válido." }) end
+    if not requestRuntimeAnimDict(clip.dict, 5000) or not isOpen or session ~= editorSession then
+        return cb({ ok = false, error = "Não foi possível carregar o dicionário." })
+    end
+    local duration = GetAnimDuration(clip.dict, clip.anim)
+    for _ = 1, 8 do
+        if duration > 0 then break end
+        Wait(0)
+        if not isOpen or session ~= editorSession then return cb({ ok = false, error = "cancelled" }) end
+        duration = GetAnimDuration(clip.dict, clip.anim)
+    end
+    if duration <= 0 then
+        return cb({ ok = false, error = ("Confira se o clipe %s pertence ao dicionário %s. Duração indisponível."):format(clip.anim, clip.dict) })
+    end
+    cb({ ok = true, duration = duration })
+end)
+
+RegisterNUICallback("clearSequencePose", function(_, cb)
+    if not editorReady() then return cb({ ok = false }) end
+    clearSequencePose()
+    cb({ ok = true })
+end)
+
 RegisterNUICallback("playAnimation", function(data, cb)
     if not editorReady() then return cb({ ok = false, error = "busy" }) end
+    clearSequencePose()
     local ok, reason = playEditorAnimation(data, true)
     cb({ ok = ok, error = reason or (not ok and "animation_unavailable" or nil) })
 end)
 
 RegisterNUICallback("testAnimation", function(data, cb)
     if not editorReady() then return cb({ ok = false, error = "busy" }) end
+    clearSequencePose()
     local ped = PlayerPedId()
     if IsEntityDead(ped) or IsPedInAnyVehicle(ped, false) then return cb({ ok = false, error = "testUnavailable" }) end
     local session = editorSession
@@ -1365,6 +1480,80 @@ RegisterNUICallback("testAnimation", function(data, cb)
     cb({ ok = true })
 end)
 
+RegisterNUICallback("previewSequence", function(data, cb)
+    if not editorReady() then return cb({ ok = false, error = "busy" }) end
+    local ped = PlayerPedId()
+    if IsEntityDead(ped) or IsPedInAnyVehicle(ped, false) then return cb({ ok = false, error = "testUnavailable" }) end
+
+    stopSavedAnimation()
+    animationRequest = animationRequest + 1
+    currentAnimation.paused = false
+    currentAnimation.startedAt = 0
+    clearSequencePose()
+    local session = editorSession
+    local function playSequenceClip(clip, rate, resume)
+        if not isOpen or session ~= editorSession or PlayerPedId() ~= ped then return false, "cancelled" end
+        local flags = clip.flag or clip.flags or 0
+        if resume and (not currentAnimation.paused or currentAnimation.dict ~= clip.dict
+            or currentAnimation.anim ~= clip.anim or currentAnimation.flags ~= flags or not isPlaying(ped)) then
+            return false
+        end
+        return playEditorAnimation({
+            dict = clip.dict, anim = clip.anim, flag = flags,
+            blendIn = clip.blendIn, blendOut = clip.blendOut, playbackRate = rate,
+        }, resume, false)
+    end
+    local ok, reason = AnimateSequence.start(data, true, function(result)
+        if not isOpen or editorSession ~= session then return end
+        sequencePreview = false
+        animationRequest = animationRequest + 1
+        currentAnimation.paused = false
+        currentAnimation.startedAt = 0
+        for _, prop in pairs(result.previewProps or {}) do
+            if DoesEntityExist(prop.entity) then
+                FreezeEntityPosition(prop.entity, false)
+                SetEntityCollision(prop.entity, false, false)
+                attachEntityToPedBone(prop)
+                SetEntityVisible(prop.entity, prop.visible, false)
+            end
+        end
+        stopMovementTest()
+        if result.reason ~= "editing" then
+            SendNUIMessage({ action = "sequenceResult", reason = result.reason, cutTrack = result.cutTrack })
+        end
+    end, function()
+        SendNUIMessage({ action = "sequenceStarted" })
+    end, {
+        props = editorProps,
+        play = playSequenceClip,
+        pause = pauseCurrentAnimation,
+        resume = function(clip, rate) return playSequenceClip(clip, rate, true) end,
+    })
+    if not ok then return cb({ ok = false, error = reason }) end
+    if AnimateSequenceSchema.usesAnimationLayers(data.sequence) and isPlaying(ped) then
+        StopAnimTask(ped, currentAnimation.dict, currentAnimation.anim, 8.1)
+    end
+
+    sequencePreview, movementTesting = true, data.movement == true
+    bonePicker = nil
+    if movementTesting then
+        clearSceneOverrides()
+        stopEditorCamera()
+        SetNuiFocus(false, false)
+        if SetNuiFocusKeepInput then SetNuiFocusKeepInput(false) end
+        SendNUIMessage({ action = "testMode", active = true })
+    end
+    cb({ ok = true })
+end)
+
+RegisterNUICallback("sequenceTransport", function(data, cb)
+    if not sequencePreview or not isOpen or type(data) ~= "table" then return cb({ ok = false }) end
+    local ok, phase
+    if data.action == "stop" then ok = AnimateSequence.stop("cancelled")
+    else ok, phase = AnimateSequence.transport(data.action, data.rate) end
+    cb({ ok = ok, phase = phase })
+end)
+
 RegisterNUICallback("setScene", function(data, cb)
     if not editorReady() then return cb({ ok = false, error = "busy" }) end
     updateScene(data)
@@ -1378,8 +1567,14 @@ RegisterNUICallback("setPlaybackRate", function(data, cb)
     cb({ ok = isOpen })
 end)
 
-RegisterNUICallback("stopAnimation", function(_, cb)
+RegisterNUICallback("stopAnimation", function(data, cb)
     if not editorReady() then return cb({ ok = false, error = "busy" }) end
+    clearSequencePose()
+    if data and data.clearTimeline then
+        currentAnimation.dict, currentAnimation.anim = nil, nil
+        clearEditorProps()
+        sendEditorProps(false)
+    end
     debugAction("nui:stopAnimation", {})
     animationRequest = animationRequest + 1
     currentAnimation.paused = false
@@ -1420,14 +1615,52 @@ local function seekPose(phase)
         if not ok then return false, reason end
     end
 
-    currentAnimation.paused = true
-    currentAnimation.pausedTime = phase
-    currentAnimation.lastTime = phase
-    SetEntityAnimCurrentTime(ped, currentAnimation.dict, currentAnimation.anim, phase)
-    SetEntityAnimSpeed(ped, currentAnimation.dict, currentAnimation.anim, 0.0)
-    startPausedAnimationHold()
+    holdEditorPose(ped, phase)
     return true
 end
+
+RegisterNUICallback("sequenceSeekClip", function(data, cb)
+    if type(data) ~= "table" then return cb({ ok = false }) end
+    local leftPaused = data.scrub == true and sequencePreview and not movementTesting and AnimateSequence.leavePaused()
+    local function reply(ok, reason)
+        cb({ ok = ok, error = reason, leftPaused = leftPaused == true })
+    end
+    if not editorReady() then return reply(false, "busy") end
+    local ped = PlayerPedId()
+    local clip = readAnimation(data)
+    local layered = AnimateSequenceSchema.usesAnimationLayers(data.sequence)
+    local ok, reason
+    if layered then
+        if isPlaying(ped) then StopAnimTask(ped, currentAnimation.dict, currentAnimation.anim, 8.1) end
+        animationRequest = animationRequest + 1
+        currentAnimation.paused, currentAnimation.startedAt = false, 0
+        ok = true
+    elseif clip then
+        if currentAnimation.dict ~= clip.dict or currentAnimation.anim ~= clip.anim or not isPlaying(ped) then
+            if not playEditorAnimation(data, false) then return reply(false, "animation_unavailable") end
+        end
+        local duration = getCurrentAnimationDuration()
+        if duration <= 0 then return reply(false, "animation_unavailable") end
+        ok, reason = seekPose(math.max(0.0, math.min(0.9999, (tonumber(data.seconds) or 0.0) / duration)))
+    elseif type(data.sequence) == "table" then
+        animationRequest = animationRequest + 1
+        currentAnimation.paused = false
+        currentAnimation.startedAt = 0
+        ClearPedTasks(ped)
+        ok = true
+    end
+    if ok and type(data.sequence) == "table" then
+        ok, reason = AnimateSequence.seekAttachments(data.sequence, tonumber(data.time) or 0, ped, layered)
+        if ok and isOpen then
+            for _, prop in ipairs(editorProps) do
+                if DoesEntityExist(prop.entity) then SetEntityVisible(prop.entity, false, false) end
+            end
+        else
+            clearSequencePose()
+        end
+    end
+    reply(ok, reason)
+end)
 
 RegisterNUICallback("seekAnimation", function(data, cb)
     if not editorReady() then return cb({ ok = false, error = "busy" }) end
@@ -1524,7 +1757,10 @@ RegisterNUICallback("spawnProp", function(data, cb)
     local prop, reason = createEditorProp(data, operation)
     if propOperation == operation then propOperation = nil end
     if not prop then return cb({ ok = false, error = reason }) end
-    if index then deleteEntity(editorProps[index].entity) end
+    if index then
+        prop.id = editorProps[index].id
+        deleteEntity(editorProps[index].entity)
+    end
     editorProps[index or #editorProps + 1] = prop
     propData = prop
     SetEntityVisible(prop.entity, prop.visible, false)
@@ -1631,6 +1867,7 @@ end)
 
 RegisterNUICallback("restoreSnapshot", function(data, cb)
     if not editorReady() then return cb({ ok = false, error = "busy" }) end
+    clearSequencePose()
     if type(data.props) ~= "table" or #data.props > Config.MaxEditorProps then return cb({ ok = false, error = "propLimit" }) end
 
     local operation, replacement, session = {}, {}, editorSession
@@ -1653,7 +1890,7 @@ RegisterNUICallback("restoreSnapshot", function(data, cb)
     sendEditorProps()
 
     local playbackError
-    if readAnimation(data.animation) then
+    if not data.sequence and readAnimation(data.animation) then
         local ok, reason = playEditorAnimation(data.animation, false)
         if ok and data.paused == true then
             ok, reason = awaitEditorAnimation(PlayerPedId(), animationRequest)
@@ -1671,29 +1908,125 @@ RegisterNUICallback("restoreSnapshot", function(data, cb)
     cb({ ok = session == editorSession, playbackError = playbackError })
 end)
 
+RegisterNUICallback("editorOperationNotify", function(data, cb)
+    local message = type(data) == "table" and data.message
+    if isOpen and type(message) == "string" and #message <= 600 then
+        notify(t("appTitle"), message, data.failed == true and "error" or "success")
+    end
+    cb({ ok = true })
+end)
+
+RegisterNUICallback("formatLua", function(data, cb)
+    if not isOpen or type(data) ~= "table" then return cb({ ok = false, error = "busy" }) end
+    local entry = data.entry or data
+    local ok, output = pcall(AnimateConfigToLua, entry, data.asFunction == true)
+    cb({ ok = ok, output = ok and output or nil, error = not ok and "Não foi possível gerar o roteiro em Lua." or nil })
+end)
+
 RegisterNUICallback("scullyRotations", function(data, cb)
     if not editorReady() then return cb({ ok = false, error = "busy" }) end
-    if type(data.ids) ~= "table" or #data.ids > Config.MaxEditorProps then return cb({ ok = false, error = "propLimit" }) end
-    local rotations = {}
-    for i, id in ipairs(data.ids) do
-        local index = editorPropIndex(id)
-        if not index then return cb({ ok = false, error = "noProp" }) end
-        local rotation = convertPropRotation(editorProps[index], 1)
-        if not rotation then return cb({ ok = false, error = "rotationFailed" }) end
-        rotations[i] = plainVector(rotation)
+    if type(data.props) ~= "table" or #data.props > 16 then return cb({ ok = false, error = "propLimit" }) end
+    local rotations, needsHandle = {}, false
+    for i, prop in ipairs(data.props) do
+        local angles = type(prop) == "table" and prop.rotation
+        if type(angles) ~= "table" then return cb({ ok = false, error = "rotationFailed" }) end
+        for _, axis in ipairs({ "x", "y", "z" }) do
+            local angle = angles[axis]
+            if type(angle) ~= "number" or angle ~= angle or math.abs(angle) == math.huge then
+                return cb({ ok = false, error = "rotationFailed" })
+            end
+        end
+        rotations[i] = angles
+        needsHandle = needsHandle or readRotationOrder(prop.rotationOrder) ~= 1
+    end
+    if needsHandle then
+        local session = editorSession
+        local handle = createBoneTransformAnchor({ boneId = 57005, rotOrder = 1 },
+            nil, GetEntityCoords(PlayerPedId()))
+        if not handle or session ~= editorSession then
+            deleteEntity(handle)
+            return cb({ ok = false, error = "rotationFailed" })
+        end
+        FreezeEntityPosition(handle, true)
+        local ok = pcall(function()
+            for i, prop in ipairs(data.props) do
+                local order, angles = readRotationOrder(prop.rotationOrder), rotations[i]
+                if order ~= 1 then
+                    SetEntityRotation(handle, angles.x, angles.y, angles.z, order, true)
+                    rotations[i] = plainVector(GetEntityRotation(handle, 1))
+                end
+            end
+        end)
+        deleteEntity(handle)
+        if not ok then return cb({ ok = false, error = "rotationFailed" }) end
     end
     cb({ ok = true, rotations = rotations })
 end)
 
+local function cameraAvailable()
+    return isOpen and not movementTesting and not gizmoActive and not propOperation
+end
+
+RegisterNUICallback("orbitCamera", function(data, cb)
+    if not cameraAvailable() then return cb({ ok = false }) end
+    local camera = getEditorCamera()
+    if not camera or not camera.active or not camera.camera or camera.transitionInProgress then
+        return cb({ ok = false })
+    end
+    camera.angleX = camera.angleX - (tonumber(data.dx) or 0) * 0.008
+    camera.angleY = math.max(-0.6, math.min(1.2, camera.angleY + (tonumber(data.dy) or 0) * 0.006))
+    camera.radius = math.max(camera.minRadius, math.min(camera.maxRadius, camera.radius + (tonumber(data.zoom) or 0) * 0.25))
+    camera.updateCameraPosition()
+    cb({ ok = true })
+end)
+
+local function cameraHit(x, y)
+    if not x or not y then return end
+    local ped, aspect = PlayerPedId(), GetAspectRatio(false)
+    local nearest, distance = nil, 0.09 ^ 2
+    for _, point in ipairs({
+        { "head", 31086 }, { "waist", 24818 }, { "waist", 24817 },
+        { "pelvis", 11816 }, { "foot", 14201 }, { "foot", 52301 },
+    }) do
+        local p = GetPedBoneCoords(ped, point[2], 0.0, 0.0, 0.0)
+        local visible, u, v = World3dToScreen2d(p.x, p.y, p.z)
+        if visible then
+            local d = ((x - u) * aspect) ^ 2 + (y - v) ^ 2
+            if d < distance then nearest, distance = point[1], d end
+        end
+    end
+    return nearest
+end
+
 RegisterNUICallback("changeCameraTarget", function(data, cb)
-    if not editorReady() then return cb({ ok = false, error = "busy" }) end
-    local target = data.target
-    if target ~= "head" and target ~= "waist" and target ~= "foot" and target ~= "leftHand" and target ~= "rightHand" then
+    if not cameraAvailable() then return cb({ ok = false, error = "busy" }) end
+    local target = data.target or cameraHit(tonumber(data.x), tonumber(data.y))
+    if target ~= "head" and target ~= "waist" and target ~= "foot" and target ~= "pelvis" then
         return cb({ ok = false, error = "cameraUnavailable" })
     end
     local ok = startEditorCamera(target)
-    cb({ ok = ok, error = not ok and "cameraUnavailable" or nil })
+    cb({ ok = ok, target = target == "pelvis" and "waist" or target })
 end)
+
+-- O Gizmo usa ordem 2. A conversão usa uma cópia invisível e nunca gira o prop visível.
+local function localRotation(helper, rotation, from, to)
+    if from == to then return rotation end
+    SetEntityRotation(helper, rotation.x, rotation.y, rotation.z, from, true)
+    return GetEntityRotation(helper, to)
+end
+
+local function attachmentSpec(anchor, helper, position, rotation, order, boneId)
+    return {
+        parent = boneId and PlayerPedId() or anchor,
+        boneIndex = boneId and GetPedBoneIndex(PlayerPedId(), boneId) or 0,
+        reference = anchor,
+        position = position,
+        rotation = localRotation(helper, rotation, order, 2),
+        validate = function(p)
+            return math.abs(p.x) <= 20 and math.abs(p.y) <= 20 and math.abs(p.z) <= 20
+        end,
+    }
+end
 
 RegisterNUICallback("toggleGizmo", function(_, cb)
     local entity = propData.entity
@@ -1709,7 +2042,7 @@ RegisterNUICallback("toggleGizmo", function(_, cb)
         return
     end
 
-    if not gizmo or type(gizmo.await) ~= "function" then
+    if not gizmo or type(gizmo.await) ~= "function" or type(gizmo.getAttachmentTransform) ~= "function" then
         cb({ ok = false, error = "gizmo_missing", message = t("gizmoMissing") })
         return
     end
@@ -1728,33 +2061,13 @@ RegisterNUICallback("toggleGizmo", function(_, cb)
 
     local originalOffset = vector3(propData.offset.x, propData.offset.y, propData.offset.z)
     local originalRotation = vector3(propData.rot.x, propData.rot.y, propData.rot.z)
-    local handleDirty = false
-    local syncActive = true
-    local lastUiUpdate = 0
-
+    local spec = attachmentSpec(boneAnchor, handle, originalOffset, originalRotation, propData.rotOrder, propData.boneId)
+    trackGizmoEntities = { boneAnchor, handle }
+    local dirty, editing = false, true
     bonePicker = nil
     gizmoActive = true
     sendGizmoState(true)
     cb({ ok = true, started = true })
-
-    CreateThread(function()
-        while session == editorSession and syncActive and gizmoActive and DoesEntityExist(handle) and DoesEntityExist(entity) do
-            if handleDirty then
-                if captureWorldTransformAsBoneOffset(handle, boneAnchor) then
-                    attachEntityToPedBone()
-                    local now = GetGameTimer()
-                    if now - lastUiUpdate >= 80 then
-                        sendCurrentOffsets()
-                        lastUiUpdate = now
-                    end
-                end
-                handleDirty = false
-            elseif gizmo.isDragging ~= true then
-                syncGizmoHandleToProp(handle, entity)
-            end
-            Wait(0)
-        end
-    end)
 
     CreateThread(function()
         if session ~= editorSession then
@@ -1766,7 +2079,25 @@ RegisterNUICallback("toggleGizmo", function(_, cb)
         SetNuiFocus(false, false)
         if SetNuiFocusKeepInput then SetNuiFocusKeepInput(false) end
 
-        local ok, confirmedResult, finalResult = pcall(gizmo.await, handle, {
+        -- Ler depois de onUpdate: o Gizmo valida o movimento antes de aplicá-lo.
+        CreateThread(function()
+            while editing and session == editorSession and gizmoActive and DoesEntityExist(handle) do
+                if dirty then
+                    dirty = false
+                    local transform = gizmo.getAttachmentTransform()
+                    if transform then
+                        propData.offset = transform.position
+                        propData.rot = localRotation(handle, transform.rotation, 2, propData.rotOrder)
+                        sendCurrentOffsets()
+                    end
+                end
+                Wait(80)
+            end
+        end)
+        local ok, confirmedResult, finalResult = pcall(gizmo.await, entity, {
+            onUpdate = function() dirty = true; return true end,
+            followAttachment = true,
+            attachment = spec,
             title = "Forge Animated - Prop",
             offset = vector3(0.0, 0.0, 0.0),
             precisionMode = false,
@@ -1776,28 +2107,27 @@ RegisterNUICallback("toggleGizmo", function(_, cb)
             useEditorCamera = true,
             editorCameraRadius = 1.4,
             ui = true,
-            onUpdate = function()
-                handleDirty = true
-                return true
-            end,
         })
 
-        syncActive = false
+        editing = false
         local result = ok and (confirmedResult or finalResult) or nil
         if not ok then
             bridgeDebug("error", ("[pr_animateConfig] Falha no gizmo: %s"):format(tostring(confirmedResult)))
         end
 
         if session == editorSession and DoesEntityExist(entity) then
-            if ok and result and result.confirmed == true and DoesEntityExist(handle) then
-                captureWorldTransformAsBoneOffset(handle, boneAnchor)
+            if type(result) == "table" and result.confirmed and result.attachment and DoesEntityExist(handle) then
+                propData.offset = result.attachment.position
+                propData.rot = localRotation(handle, result.attachment.rotation, 2, propData.rotOrder)
             else
                 propData.offset = originalOffset
                 propData.rot = originalRotation
             end
             attachEntityToPedBone()
+            sendCurrentOffsets()
         end
 
+        if trackGizmoEntities and trackGizmoEntities[2] == handle then trackGizmoEntities = nil end
         deleteEntity(handle)
         deleteEntity(boneAnchor)
         if session == editorSession then
@@ -1808,6 +2138,194 @@ RegisterNUICallback("toggleGizmo", function(_, cb)
         end
     end)
 end)
+local function trackAxes(value, limit)
+    local result = {}
+    for _, axis in ipairs({ "x", "y", "z" }) do
+        local n = (type(value) == "table" and tonumber(value[axis])) or 0.0
+        result[axis] = n == n and math.max(-limit, math.min(limit, n)) or 0.0
+    end
+    return result
+end
+
+local function trackFxAnchor(data, ped)
+    if data.anchor == "prop" then
+        local target = AnimateSequence.poseProp(data.target)
+        if target and DoesEntityExist(target) then return target end
+        local linked = tonumber(data.targetEditorId)
+        for _, prop in ipairs(editorProps) do
+            if (linked and prop.id == linked or not linked and prop.model == data.targetModel)
+                and prop.visible ~= false and DoesEntityExist(prop.entity) then
+                return prop.entity
+            end
+        end
+    elseif data.anchor == "impact" then
+        local point = GetOffsetFromEntityInWorldCoords(ped, 0.0, 1.2, 0.0)
+        local found, ground = GetGroundZFor_3dCoord(point.x, point.y, point.z + 0.5, false)
+        return nil, vector3(point.x, point.y, found and ground or point.z)
+    elseif data.anchor == "ped" then
+        return ped
+    end
+end
+
+local function particleSettings(data)
+    if data.kind ~= "fx" or type(data.asset) ~= "string" or not data.asset:match("^[%w_@%-]+$")
+        or #data.asset > 100 or type(data.effect) ~= "string" or not data.effect:match("^[%w_@%-]+$")
+        or #data.effect > 100 then return nil end
+    local scale = tonumber(data.scale) or 1.0
+    return { asset = data.asset, effect = data.effect, anchor = data.anchor, loop = data.loop == true,
+        scale = scale == scale and math.max(0.05, math.min(10.0, scale)) or 1.0,
+        boneId = validBone(data.boneId, 57005), offset = trackAxes(data.offset, 20), rotation = trackAxes(data.rotation, 360) }
+end
+
+local function particlePreviewError(message)
+    SendNUIMessage({ action = "particlePreviewError", message = message })
+    SendNUIMessage({ action = "debugLog", level = "error", message = "Prévia de partícula: " .. message })
+end
+
+RegisterNUICallback("trackFxPreview", function(data, cb)
+    clearTrackFx()
+    local fx = particleSettings(data)
+    if editorReady() and fx and (fx.anchor == "ped" or fx.anchor == "prop" or fx.anchor == "impact") then
+        local session = editorSession
+        stopTrackFx = AnimateSequence.previewParticle(fx, function()
+            local target, point = trackFxAnchor(data, PlayerPedId())
+            if target or point then return fx, target, point end
+        end, function()
+            return session == editorSession and editorReady()
+        end, particlePreviewError)
+    end
+    cb({ ok = true })
+end)
+
+RegisterNUICallback("updatePoseProp", function(data, cb)
+    if not editorReady() or type(data) ~= "table" then return cb({ ok = false }) end
+    local entity = AnimateSequence.poseProp(data.id)
+    local bone = validBone(data.boneId, 57005)
+    local offset, rotation = trackAxes(data.offset, 20), trackAxes(data.rotation, 360)
+    if not entity or not bone or not offset or not rotation then return cb({ ok = false }) end
+    local ok = attachEntityToPedBone({ entity = entity, boneId = bone, offset = offset, rot = rotation,
+        rotOrder = readRotationOrder(data.rotationOrder) })
+    cb({ ok = ok })
+end)
+
+RegisterNUICallback("trackGizmo", function(data, cb)
+    if not editorReady() then return cb({ ok = false, error = "busy" }) end
+    local gizmo = getGizmo()
+    if not gizmo or type(gizmo.await) ~= "function" or type(gizmo.getAttachmentTransform) ~= "function" then return cb({ ok = false, error = "gizmoMissing" }) end
+
+    local ped, session = PlayerPedId(), editorSession
+    local target, worldPoint = trackFxAnchor(data, ped)
+    if data.anchor == "prop" and not target then
+        return cb({ ok = false, error = "Posicione o cursor onde o prop da âncora está visível." })
+    end
+
+    local settings = {
+        boneId = validBone(data.boneId, 57005),
+        rotOrder = math.max(0, math.min(5, math.floor(tonumber(data.rotationOrder) or 2))),
+    }
+
+    local operation = {}
+    propOperation = operation
+    local anchor = createBoneTransformAnchor(settings, data.anchor == "prop" and target or nil, worldPoint)
+    local helper = anchor and createGizmoHandle(anchor)
+    local preview, handle
+    if helper and data.kind == "prop" then
+        preview = createEditorProp(data, operation)
+        handle = preview and preview.entity
+    elseif helper then
+        handle = createGizmoHandle(anchor)
+    end
+    if propOperation == operation then propOperation = nil end
+    if not isOpen or session ~= editorSession or not handle or not DoesEntityExist(anchor) then
+        deleteEntity(anchor)
+        deleteEntity(helper)
+        deleteEntity(handle)
+        return cb({ ok = false, error = "gizmo_handle_failed" })
+    end
+    trackGizmoEntities = { anchor, handle, helper }
+    local hidden = {}
+    if preview then
+        local function hideDuplicate(entity)
+            if entity and DoesEntityExist(entity) and IsEntityVisible(entity) then
+                hidden[#hidden + 1] = entity
+                SetEntityVisible(entity, false, false)
+            end
+        end
+        hideDuplicate(AnimateSequence.poseProp(data.id))
+        for _, prop in ipairs(editorProps) do
+            if prop.id == data.editorId then hideDuplicate(prop.entity) end
+        end
+        SetEntityVisible(handle, true, false)
+    end
+    local offset, rot = trackAxes(data.offset, 20), trackAxes(data.rotation, 360)
+    local spec = attachmentSpec(anchor, helper, vectorFromData(offset), vectorFromData(rot),
+        settings.rotOrder, preview and settings.boneId)
+    bonePicker = nil
+    gizmoActive = true
+    sendGizmoState(true)
+    clearTrackFx()
+    local fx = particleSettings(data)
+    local cancelFx
+    if fx then
+        cancelFx = AnimateSequence.previewParticle(fx, function()
+            if fx.loop then return fx, handle end
+            fx.rotation = GetEntityRotation(handle, settings.rotOrder)
+            return fx, nil, GetEntityCoords(handle)
+        end, function()
+            return session == editorSession and gizmoActive and DoesEntityExist(handle)
+        end, particlePreviewError)
+        stopGizmoFx = cancelFx
+    end
+    stopEditorCamera()
+    SetNuiFocus(false, false)
+    if SetNuiFocusKeepInput then SetNuiFocusKeepInput(false) end
+
+    local ok, result, final = pcall(gizmo.await, handle, {
+        followAttachment = true,
+        attachment = spec,
+        title = data.kind == "fx" and "Posição da partícula" or "Posição do prop",
+        offset = vector3(0, 0, 0),
+        allowFreeCameraToggle = true,
+        restoreOnCancel = true,
+        useEditorCamera = true,
+        editorCameraRadius = 1.4,
+        ui = true,
+    })
+    if cancelFx then
+        cancelFx()
+        if stopGizmoFx == cancelFx then stopGizmoFx = nil end
+    end
+    if type(result) ~= "table" then result = final end
+    local confirmed = ok and type(result) == "table" and result.confirmed == true and session == editorSession
+        and DoesEntityExist(anchor) and DoesEntityExist(helper) and result.attachment ~= nil
+    if confirmed then
+        settings.offset = result.attachment.position
+        settings.rot = localRotation(helper, result.attachment.rotation, 2, settings.rotOrder)
+        if preview then
+            settings.entity = AnimateSequence.poseProp(data.id)
+            if settings.entity then attachEntityToPedBone(settings) end
+        end
+    end
+    if session == editorSession then
+        for _, entity in ipairs(hidden) do
+            if DoesEntityExist(entity) then SetEntityVisible(entity, true, false) end
+        end
+    end
+    deleteEntity(helper)
+    deleteEntity(handle)
+    deleteEntity(anchor)
+    if trackGizmoEntities and trackGizmoEntities[2] == handle then trackGizmoEntities = nil end
+    if session == editorSession then
+        gizmoActive = false
+        sendGizmoState(false)
+        restoreAnimationEditorFocus()
+    end
+    if not ok then return cb({ ok = false, error = "Falha ao editar a posição com o gizmo." }) end
+    cb({ ok = true, confirmed = confirmed == true,
+        offset = confirmed and trackAxes(settings.offset and { x = settings.offset.x, y = settings.offset.y, z = settings.offset.z }, 20),
+        rotation = confirmed and trackAxes(settings.rot and { x = settings.rot.x, y = settings.rot.y, z = settings.rot.z }, 360) })
+end)
+
 RegisterNUICallback("captureGizmo", function(_, cb)
     local entity = propData.entity
     if not editorReady() then
@@ -1875,7 +2393,12 @@ AddEventHandler("onResourceStop", function(resourceName)
     isOpen = false
     editorSession = editorSession + 1
     gizmoActive = false
+    clearTrackFx()
+    if stopGizmoFx then stopGizmoFx(); stopGizmoFx = nil end
+    protectEditorPed(nil)
     stopSavedAnimation()
+    AnimateSequence.clearPose()
+    for _, entity in ipairs(trackGizmoEntities or {}) do deleteEntity(entity) end
     clearSceneOverrides()
     resetAll()
     stopEditorCamera()
@@ -1888,6 +2411,7 @@ end)
 exports("Open", openUi)
 exports("Close", closeUi)
 exports("Play", playSavedAnimation)
+exports("PlayConfig", playAnimationConfig)
 exports("pr_animate", playSavedAnimation)
 exports("Stop", stopSavedAnimation)
 exports("Get", function(id)

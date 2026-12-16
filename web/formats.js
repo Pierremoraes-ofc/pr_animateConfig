@@ -11,9 +11,38 @@ function vec3(vector) {
     return "vec3(" + vectorValues(vector) + ")";
 }
 
-export function formatExport(format, { id, label, animation }, props, rotations) {
-    if (format === "json") return JSON.stringify({ id, label, animation, props }, null, 4);
+export function forScully(draft, fallbackProps) {
+    const { sequence } = draft;
+    if (!sequence) return { animation: draft.animation, props: fallbackProps };
+    const unsupported = reason => ({ error: "O Scully Emote Menu não suporta " + reason + ". Exporte o roteiro em JSON ou Lua." });
+    if (sequence.scenes?.length) return unsupported("cenários da linha do tempo");
+    if (sequence.tracks.some(track => track.kind === "fx")) return unsupported("trilhas de partículas do roteiro");
+    if (sequence.tracks.some(track => track.events.length)) return unsupported("eventos da linha do tempo, como soltar ou arremessar");
+    if (sequence.version === 1) {
+        if (sequence.tracks.length || sequence.start !== 0 || sequence.rate !== 1) return unsupported("essa configuração de roteiro");
+        return { animation: { ...draft.animation, duration: Math.round(sequence.finish * 1000) }, props: [] };
+    }
+    if (sequence.clips.length !== 1) return unsupported("sequências com mais de um clipe");
+    const [clip] = sequence.clips;
+    if (clip.at !== 0 || clip.trim !== 0 || clip.rate !== 1 || Math.abs(sequence.finish - clip.length) > 0.002) {
+        return unsupported("clipes com atraso, recorte inicial ou velocidade alterada");
+    }
+    const props = [];
+    for (const track of sequence.tracks) {
+        const blocks = track.blocks || [];
+        if (!blocks.length) continue;
+        const [block] = blocks;
+        const end = block.followEnd ? sequence.finish : block.finish;
+        if (blocks.length !== 1 || block.start !== 0 || Math.abs(end - clip.length) > 0.002 || block.ending === "throw") {
+            return unsupported("props que mudam de estado durante o clipe");
+        }
+        if (!track.model) return { error: "Preencha o modelo do prop antes de exportar para o Scully." };
+        props.push(track);
+    }
+    return { animation: { ...clip, playbackRate: 1, duration: Math.round(clip.length * 1000) }, props };
+}
 
+export function formatExport(format, { id, label, animation }, props, rotations) {
     if (format === "values") {
         return props.map((prop) => [
             prop.model + " | bone " + prop.boneId + " | order " + prop.rotationOrder,
@@ -60,26 +89,4 @@ export function formatExport(format, { id, label, animation }, props, rotations)
         return [...lines, "    },", "},"].join("\n");
     }
 
-    const lines = [
-        "{",
-        "    id = " + quoted(id) + ",",
-        "    dict = " + quoted(animation.dict) + ",",
-        "    anim = " + quoted(animation.anim) + ",",
-        "    flags = " + animation.flag + ",",
-        "    blendIn = " + animation.blendIn + ",",
-        "    blendOut = " + animation.blendOut + ",",
-        "    duration = " + animation.duration + ",",
-        "    playbackRate = " + animation.playbackRate + ",",
-        "    props = {",
-    ];
-    for (const prop of props) lines.push(
-        "        {",
-        "            model = " + quoted(prop.model) + ",",
-        "            bone = " + prop.boneId + ",",
-        "            pos = " + vec3(prop.offset) + ",",
-        "            rot = " + vec3(prop.rotation) + ",",
-        "            rotationOrder = " + prop.rotationOrder + ",",
-        "        },",
-    );
-    return [...lines, "    },", "}"].join("\n");
 }
